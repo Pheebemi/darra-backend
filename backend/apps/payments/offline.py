@@ -41,10 +41,24 @@ class OfflineIssueError(Exception):
 @dataclass
 class OfflineIssueResult:
     payment: Payment
-    purchase: Purchase
+    purchases: list
     tickets: list
     user: object
     user_created: bool
+
+    @property
+    def purchase(self):
+        """The first purchase (kept for callers that only care about one)."""
+        return self.purchases[0]
+
+    @property
+    def product(self):
+        return self.purchases[0].product
+
+    @property
+    def summary(self):
+        """"1 × VIP, 2 × Regular"."""
+        return ', '.join(f"{p.quantity} × {p.selected_ticket_tier.display_name}" for p in self.purchases)
 
 
 def _money(value):
@@ -68,40 +82,74 @@ def _find_or_create_buyer(email, name):
     return user, True
 
 
-@transaction.atomic
-def issue_offline_tickets(*, product, tier, quantity, buyer_name, buyer_email,
-                          method, amount=None, note='', issued_by=None):
+def _split_total(total, list_amounts, quantities):
     """
-    Create `quantity` tickets for `buyer_email`. Returns an OfflineIssueResult;
-    raises OfflineIssueError (and creates nothing) if they can't be issued.
+    Share one amount paid across ticket types in proportion to their list price
+    (or quantity, if they are all free), so each line's total adds up to exactly
+    what was paid: the last line takes the rounding remainder.
+    """
+    weights = list_amounts if sum(list_amounts) > 0 else [Decimal(q) for q in quantities]
+    weight_sum = sum(weights)
+    shares, running = [], Decimal('0.00')
+    for i, w in enumerate(weights):
+        share = total - running if i == len(weights) - 1 else _money(total * w / weight_sum)
+        shares.append(share)
+        running += share
+    return shares
+
+
+@transaction.atomic
+def issue_offline_tickets(*, product, lines, buyer_name, buyer_email, method,
+                          amount=None, note='', issued_by=None):
+    """
+    Create tickets for `buyer_email`: `lines` is a list of (TicketTier, quantity),
+    e.g. one VIP and two Regular, all issued as ONE payment so they go out in ONE
+    email. Returns an OfflineIssueResult; raises OfflineIssueError (and creates
+    nothing at all, not even for the lines that were fine) if they can't be issued.
     """
     from apps.events.fast_models import FastEventTicket
 
+    # Merge repeated tiers and drop empty lines.
+    wanted = {}
+    for tier, qty in lines:
+        if qty:
+            wanted[tier.pk] = wanted.get(tier.pk, 0) + int(qty)
+    if not wanted:
+        raise OfflineIssueError("Enter how many tickets to issue for at least one ticket type.")
+    if any(q < 0 for q in wanted.values()):
+        raise OfflineIssueError("Ticket quantities cannot be negative.")
+    total_qty = sum(wanted.values())
+    if total_qty > MAX_TICKETS_PER_ISSUE:
+        raise OfflineIssueError(f"You can issue at most {MAX_TICKETS_PER_ISSUE} tickets at a time.")
     if product.product_type != Product.ProductType.EVENT:
         raise OfflineIssueError("Offline tickets can only be issued for events.")
-    if not 1 <= quantity <= MAX_TICKETS_PER_ISSUE:
-        raise OfflineIssueError(f"Quantity must be between 1 and {MAX_TICKETS_PER_ISSUE}.")
     if method not in Payment.OfflineMethod.values:
         raise OfflineIssueError("Choose how the ticket was paid for.")
     if method == Payment.OfflineMethod.COMPLIMENTARY and not note.strip():
         raise OfflineIssueError("Say why these tickets are free (e.g. \"Influencer guest\").")
 
-    # Lock the tier so a concurrent online purchase can't take the same tickets.
-    tier = TicketTier.objects.select_for_update().get(pk=tier.pk)
-    if not product.ticket_tiers.filter(pk=tier.pk).exists():
-        raise OfflineIssueError("That ticket type does not belong to this event.")
-    if not tier.is_active:
-        raise OfflineIssueError(f"The \"{tier.display_name}\" ticket type is switched off.")
-    if tier.remaining_quantity < quantity:
-        raise OfflineIssueError(
-            f"Only {max(tier.remaining_quantity, 0)} \"{tier.display_name}\" ticket(s) left, "
-            f"you asked for {quantity}."
-        )
+    # Lock every tier involved (always in the same order) so a concurrent online
+    # purchase can't take the same tickets, and two issues can't deadlock.
+    tiers = {t.pk: t for t in TicketTier.objects.select_for_update().filter(pk__in=wanted).order_by('pk')}
+    allowed = set(product.ticket_tiers.filter(pk__in=wanted).values_list('pk', flat=True))
+    for tier_id, qty in sorted(wanted.items()):
+        tier = tiers.get(tier_id)
+        if tier is None or tier_id not in allowed:
+            raise OfflineIssueError("One of those ticket types does not belong to this event.")
+        if not tier.is_active:
+            raise OfflineIssueError(f"The \"{tier.display_name}\" ticket type is switched off.")
+        if tier.remaining_quantity < qty:
+            raise OfflineIssueError(
+                f"Only {max(tier.remaining_quantity, 0)} \"{tier.display_name}\" ticket(s) left, "
+                f"you asked for {qty}."
+            )
+    ordered = sorted(wanted.items(), key=lambda kv: (tiers[kv[0]].price, kv[0]))   # cheapest first, stable
+    list_amounts = [_money(tiers[tid].price * qty) for tid, qty in ordered]
 
     if method == Payment.OfflineMethod.COMPLIMENTARY:
         total = Decimal('0.00')
     elif amount in (None, ''):
-        total = _money(tier.price * quantity)
+        total = _money(sum(list_amounts))
     else:
         total = _money(amount)
         if total < 0:
@@ -109,16 +157,17 @@ def issue_offline_tickets(*, product, tier, quantity, buyer_name, buyer_email,
 
     buyer, created = _find_or_create_buyer(buyer_email, buyer_name)
 
-    recent = Payment.objects.filter(
-        payment_provider=Payment.PaymentProvider.OFFLINE, user=buyer,
-        purchases__product=product, purchases__selected_ticket_tier=tier,
-        purchases__quantity=quantity, created_at__gte=timezone.now() - DUPLICATE_WINDOW,
-    ).first()
-    if recent:
-        raise OfflineIssueError(
-            f"These tickets were just issued to {buyer.email} (reference {recent.reference}). "
-            "If you really need a second set, wait a minute and try again."
-        )
+    # The same set of tickets for the same buyer a moment ago is a double-click.
+    signature = sorted(wanted.items())
+    window = timezone.now() - DUPLICATE_WINDOW
+    for recent in Payment.objects.filter(payment_provider=Payment.PaymentProvider.OFFLINE, user=buyer,
+                                         created_at__gte=window, purchases__product=product).distinct():
+        recent_sig = sorted((p.selected_ticket_tier_id, p.quantity) for p in recent.purchases.all())
+        if recent_sig == signature:
+            raise OfflineIssueError(
+                f"These tickets were just issued to {buyer.email} (reference {recent.reference}). "
+                "If you really need a second set, wait a minute and try again."
+            )
 
     payment = Payment.objects.create(
         user=buyer,
@@ -133,29 +182,33 @@ def issue_offline_tickets(*, product, tier, quantity, buyer_name, buyer_email,
         issued_by=issued_by,
         gateway_response=f"Issued offline by {getattr(issued_by, 'email', 'unknown')}",
     )
-    purchase = Purchase.objects.create(
-        payment=payment, product=product, quantity=quantity,
-        unit_price=_money(total / quantity), total_price=total,
-        selected_ticket_tier=tier,
-    )
 
-    tickets = []
-    for _ in range(quantity):
-        # One library entry per ticket, exactly as an online purchase does.
-        UserLibrary.objects.create(user=buyer, product=product, purchase=purchase, quantity=1)
-        ticket = FastEventTicket.objects.create(purchase=purchase, buyer=buyer, event=product)
-        if not ticket.ticket_png:
-            # The PNG is generated on save but failures are swallowed there;
-            # without it there is nothing to email, so fail and roll back.
-            raise OfflineIssueError(
-                "The ticket image could not be created, so nothing was issued. Try again."
-            )
-        tickets.append(ticket)
+    shares = _split_total(total, list_amounts, [q for _, q in ordered])
+    purchases, tickets = [], []
+    for (tier_id, qty), share in zip(ordered, shares):
+        tier = tiers[tier_id]
+        purchase = Purchase.objects.create(
+            payment=payment, product=product, quantity=qty,
+            unit_price=_money(share / qty), total_price=share, selected_ticket_tier=tier,
+        )
+        purchases.append(purchase)
+        for _ in range(qty):
+            # One library entry per ticket, exactly as an online purchase does.
+            UserLibrary.objects.create(user=buyer, product=product, purchase=purchase, quantity=1)
+            ticket = FastEventTicket.objects.create(purchase=purchase, buyer=buyer, event=product)
+            if not ticket.ticket_png:
+                # The PNG is generated on save but failures are swallowed there;
+                # without it there is nothing to email, so fail and roll back.
+                raise OfflineIssueError(
+                    "The ticket image could not be created, so nothing was issued. Try again."
+                )
+            tickets.append(ticket)
+        TicketTier.objects.filter(pk=tier.pk).update(quantity_sold=F('quantity_sold') + qty)
 
-    TicketTier.objects.filter(pk=tier.pk).update(quantity_sold=F('quantity_sold') + quantity)
-    logger.info("Offline tickets issued: %s x%s to %s by %s (%s)",
-                product.title, quantity, buyer.email, getattr(issued_by, 'email', '?'), payment.reference)
-    return OfflineIssueResult(payment=payment, purchase=purchase, tickets=tickets, user=buyer, user_created=created)
+    logger.info("Offline tickets issued: %s [%s] to %s by %s (%s)", product.title,
+                ', '.join(f"{q}x{tiers[t].display_name}" for t, q in ordered), buyer.email,
+                getattr(issued_by, 'email', '?'), payment.reference)
+    return OfflineIssueResult(payment=payment, purchases=purchases, tickets=tickets, user=buyer, user_created=created)
 
 
 def email_offline_tickets(payment):

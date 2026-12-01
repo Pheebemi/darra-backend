@@ -334,7 +334,9 @@ class OfflineTicketBase(TestCase):
         self.staff = make_superuser()
 
     def issue(self, **kw):
-        args = dict(product=self.event, tier=self.vip, quantity=1, buyer_name='Amina Bello',
+        tier = kw.pop('tier', self.vip)
+        quantity = kw.pop('quantity', 1)
+        args = dict(product=self.event, lines=[(tier, quantity)], buyer_name='Amina Bello',
                     buyer_email='amina@example.com', method='transfer', note='GTB ref 12345', issued_by=self.staff)
         args.update(kw)
         return offline.issue_offline_tickets(**args)
@@ -437,6 +439,104 @@ class OfflineIssueTests(OfflineTicketBase):
         existing.refresh_from_db()
         self.assertEqual(existing.full_name, 'Amina B.')
         self.assertTrue(existing.has_usable_password())
+
+
+class OfflineMultiTypeTests(OfflineTicketBase):
+    """One buyer, several ticket types (e.g. 1 VIP + 2 Regular): one payment, one email."""
+
+    def mix(self, **kw):
+        return self.issue(lines=[(self.vip, 1), (self.regular, 2)], **kw)
+
+    def test_several_types_become_one_payment_with_a_purchase_per_type(self):
+        r = self.mix()
+        self.assertEqual(Payment.objects.filter(payment_provider='offline').count(), 1)
+        self.assertEqual(len(r.purchases), 2)
+        self.assertEqual(len(r.tickets), 3)
+        self.assertEqual(r.summary, '2 × Regular, 1 × VIP')          # cheapest first
+        # Price defaults to each type's price x quantity, adding up on the payment.
+        self.assertEqual(r.payment.amount, Decimal('30000.00'))
+        by_tier = {p.selected_ticket_tier_id: p for p in r.purchases}
+        self.assertEqual(by_tier[self.vip.pk].total_price, Decimal('20000.00'))
+        self.assertEqual(by_tier[self.regular.pk].total_price, Decimal('10000.00'))
+        self.assertEqual(by_tier[self.regular.pk].unit_price, Decimal('5000.00'))
+        # One library entry per ticket, and both types come off sale.
+        self.assertEqual(UserLibrary.objects.filter(user=r.user, product=self.event).count(), 3)
+        self.vip.refresh_from_db(); self.regular.refresh_from_db()
+        self.assertEqual((self.vip.quantity_sold, self.regular.quantity_sold), (1, 2))
+        self.assertEqual(SellerCommission.objects.count(), 0)
+
+    def test_everything_goes_out_in_one_email_with_all_the_tickets(self):
+        r = self.mix()
+        self.assertTrue(offline.email_offline_tickets(r.payment))
+        self.assertEqual(len(mail.outbox), 1)
+        msg = mail.outbox[0]
+        self.assertEqual(msg.to, ['amina@example.com'])
+        pngs = [a for a in msg.attachments if a[1].startswith(b'\x89PNG')]
+        self.assertEqual(len(pngs), 3)
+        self.assertEqual(len({a[0] for a in pngs}), 3)                # three different tickets
+        self.assertIn('3 (2 × Regular, 1 × VIP)', msg.body)
+        self.assertIn('₦30000', msg.body.replace('&#8358;', '₦').replace('&#x20A6;', '₦'))
+
+    def test_a_single_type_email_has_no_breakdown(self):
+        r = self.issue(quantity=2)
+        offline.email_offline_tickets(r.payment)
+        self.assertNotIn('×', mail.outbox[0].body)
+
+    def test_a_custom_total_is_shared_across_types_and_adds_up_exactly(self):
+        r = self.mix(amount=Decimal('25000.01'))
+        self.assertEqual(r.payment.amount, Decimal('25000.01'))
+        self.assertEqual(sum(p.total_price for p in r.purchases), Decimal('25000.01'))
+        # Shared in proportion to list price: VIP (20,000) gets 2x Regular (10,000).
+        by_tier = {p.selected_ticket_tier_id: p.total_price for p in r.purchases}
+        self.assertEqual(by_tier[self.regular.pk], Decimal('8333.34'))
+        self.assertEqual(by_tier[self.vip.pk], Decimal('16666.67'))
+
+    def test_complimentary_mix_is_free_everywhere(self):
+        r = self.mix(method='complimentary', note='Organiser family')
+        self.assertEqual(r.payment.amount, Decimal('0.00'))
+        self.assertTrue(all(p.total_price == 0 and p.unit_price == 0 for p in r.purchases))
+        self.assertEqual(len(r.tickets), 3)
+
+    def test_a_shortfall_on_one_type_issues_nothing_for_any_type(self):
+        with self.assertRaises(offline.OfflineIssueError) as ctx:
+            self.issue(lines=[(self.regular, 2), (self.vip, 6)])        # only 5 VIP
+        self.assertIn('VIP', str(ctx.exception))
+        self.assertEqual(Payment.objects.filter(payment_provider='offline').count(), 0)
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+        self.vip.refresh_from_db(); self.regular.refresh_from_db()
+        self.assertEqual((self.vip.quantity_sold, self.regular.quantity_sold), (0, 0))
+
+    def test_repeating_a_type_merges_and_empty_lines_are_ignored(self):
+        r = self.issue(lines=[(self.vip, 1), (self.vip, 1), (self.regular, 0)])
+        self.assertEqual(len(r.purchases), 1)
+        self.assertEqual(r.purchases[0].quantity, 2)
+        with self.assertRaises(offline.OfflineIssueError):
+            self.issue(lines=[(self.vip, 0), (self.regular, 0)], buyer_email='x@example.com')
+
+    def test_the_total_across_types_is_capped(self):
+        with self.assertRaises(offline.OfflineIssueError):
+            self.issue(lines=[(self.regular, 30), (self.vip, 30)])
+
+    def test_a_double_click_of_the_same_mix_is_stopped_but_a_different_mix_is_not(self):
+        self.mix()
+        with self.assertRaises(offline.OfflineIssueError):
+            self.mix()
+        self.issue(lines=[(self.vip, 1), (self.regular, 3)])           # different mix: fine
+
+    def test_voiding_a_mix_frees_every_type_and_clears_the_library(self):
+        r = self.mix()
+        self.assertEqual(offline.void_offline_payment(r.payment), 3)
+        self.vip.refresh_from_db(); self.regular.refresh_from_db()
+        self.assertEqual((self.vip.quantity_sold, self.regular.quantity_sold), (0, 0))
+        self.assertEqual(UserLibrary.objects.filter(user=r.user).count(), 0)
+
+    def test_every_ticket_in_a_mix_scans_in_once(self):
+        from rest_framework.test import APIClient
+        api = APIClient(); api.force_authenticate(self.seller)
+        r = self.mix()
+        for t in r.tickets:
+            self.assertEqual(api.post(f'/api/events/verify/{t.ticket_id}/').status_code, 200)
+        self.assertEqual(api.post(f'/api/events/verify/{r.tickets[0].ticket_id}/').status_code, 400)
 
 
 class OfflineEmailTests(OfflineTicketBase):
@@ -547,32 +647,53 @@ class OfflineAdminTests(OfflineTicketBase):
         self.url = reverse('admin:events_offlineticket_issue')
 
     def form(self, **kw):
-        data = {'ticket': f'{self.event.pk}:{self.vip.pk}', 'quantity': '2', 'buyer_name': 'Amina Bello',
-                'buyer_email': 'amina@example.com', 'method': 'transfer', 'amount_paid': '', 'note': 'GTB 1',
-                'send_email': 'on'}
+        data = {'event': str(self.event.pk), f'qty_{self.vip.pk}': '2', f'qty_{self.regular.pk}': '0',
+                'buyer_name': 'Amina Bello', 'buyer_email': 'amina@example.com', 'method': 'transfer',
+                'amount_paid': '', 'note': 'GTB 1', 'send_email': 'on'}
         data.update(kw)
         return data
 
-    def test_the_page_lists_tickets_grouped_by_event_with_seats_left(self):
+    def test_with_one_event_on_sale_the_page_shows_its_ticket_types_straight_away(self):
         res = self.client.get(self.url)
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, 'Taraba Social Media Festival')
-        self.assertContains(res, 'VIP · ₦20,000 · 5 left')
-        self.assertContains(res, 'Regular · ₦5,000 · 10 left')
+        self.assertContains(res, f'name="qty_{self.vip.pk}"')
+        self.assertContains(res, f'name="qty_{self.regular.pk}"')
+        self.assertContains(res, '20,000')
+        self.assertContains(res, 'several ticket types at once')
 
-    def test_sold_out_and_inactive_tickets_are_not_offered(self):
+    def test_with_several_events_you_choose_the_event_first(self):
+        other = make_event(title='Some Other Event', tiers=[('Gold', 1000, 5)])
+        res = self.client.get(self.url)
+        self.assertContains(res, 'Taraba Social Media Festival')
+        self.assertContains(res, 'Some Other Event')
+        self.assertNotContains(res, 'name="qty_')                      # nothing until an event is chosen
+        res = self.client.get(self.url + f'?event={self.event.pk}')
+        self.assertContains(res, f'name="qty_{self.vip.pk}"')
+        self.assertNotContains(res, f'name="qty_{other.ticket_tiers.get().pk}"')
+        self.assertContains(res, 'Issue tickets')
+
+    def test_sold_out_and_inactive_types_are_not_offered(self):
         TicketTier.objects.filter(pk=self.vip.pk).update(quantity_sold=5)
+        res = self.client.get(self.url)
+        self.assertNotContains(res, f'name="qty_{self.vip.pk}"')
+        self.assertContains(res, f'name="qty_{self.regular.pk}"')
         TicketTier.objects.filter(pk=self.regular.pk).update(is_active=False)
         res = self.client.get(self.url)
-        self.assertNotContains(res, 'VIP ·')
         self.assertContains(res, 'No event has tickets on sale')
 
-    def test_the_event_can_be_preselected(self):
-        other = make_event(title='Some Other Event', tiers=[('Gold', 1000, 5)])
-        res = self.client.get(self.url + f'?event={self.event.pk}')
-        self.assertContains(res, 'Taraba Social Media Festival')
-        self.assertNotContains(res, 'Some Other Event')
-        self.assertNotContains(res, other.title)
+    def test_issuing_several_types_at_once_makes_one_sale_and_one_email(self):
+        data = self.form(**{f'qty_{self.vip.pk}': '1', f'qty_{self.regular.pk}': '2'})
+        res = self.client.post(self.url, data, follow=True)
+        self.assertEqual(Payment.objects.filter(payment_provider='offline').count(), 1)
+        self.assertEqual(FastEventTicket.objects.count(), 3)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len([a for a in mail.outbox[0].attachments if a[1].startswith(b'\x89PNG')]), 3)
+        self.assertContains(res, 'Issued 3 tickets (2 × Regular, 1 × VIP) for Taraba Social Media Festival')
+        # The list shows it as one row.
+        lst = self.client.get(reverse('admin:events_offlineticket_changelist'))
+        self.assertContains(lst, '2 × Regular, 1 × VIP')
+        self.assertContains(lst, '₦30,000.00')
 
     def test_issuing_creates_tickets_emails_the_buyer_and_confirms(self):
         res = self.client.post(self.url, self.form(), follow=True)
@@ -580,11 +701,10 @@ class OfflineAdminTests(OfflineTicketBase):
         self.assertEqual(FastEventTicket.objects.count(), 2)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ['amina@example.com'])
-        self.assertContains(res, 'Issued 2 tickets for Taraba Social Media Festival and emailed them to amina@example.com')
+        self.assertContains(res, 'Issued 2 tickets (2 × VIP) for Taraba Social Media Festival and emailed them to amina@example.com')
         # Back on the form for the next buyer, same event selected.
         self.assertContains(res, 'Issue offline tickets')
-        # ...and the same ticket type stays selected for the next buyer.
-        self.assertContains(res, f'<option value="{self.event.pk}:{self.vip.pk}" selected>')
+        self.assertContains(res, f'<option value="{self.event.pk}" selected>')
         payment = Payment.objects.get(payment_provider='offline')
         self.assertEqual(payment.issued_by, self.staff)
 
@@ -605,8 +725,8 @@ class OfflineAdminTests(OfflineTicketBase):
         self.assertContains(res, 'Resend ticket email')
 
     def test_bad_input_shows_errors_and_creates_nothing(self):
-        for bad in ({'buyer_email': 'not-an-email'}, {'buyer_name': ''}, {'quantity': '0'},
-                    {'ticket': ''}, {'method': 'complimentary', 'note': ''}):
+        for bad in ({'buyer_email': 'not-an-email'}, {'buyer_name': ''}, {f'qty_{self.vip.pk}': '0'},
+                    {f'qty_{self.vip.pk}': '-1'}, {'event': ''}, {'method': 'complimentary', 'note': ''}):
             res = self.client.post(self.url, self.form(**bad))
             self.assertEqual(res.status_code, 200)
             self.assertContains(res, 'errorlist')
@@ -614,7 +734,7 @@ class OfflineAdminTests(OfflineTicketBase):
         self.assertEqual(len(mail.outbox), 0)
 
     def test_overselling_shows_a_plain_message(self):
-        res = self.client.post(self.url, self.form(quantity='9'))
+        res = self.client.post(self.url, self.form(**{f'qty_{self.vip.pk}': '9'}))
         self.assertContains(res, 'Only 5')
         self.assertEqual(FastEventTicket.objects.count(), 0)
 

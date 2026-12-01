@@ -126,6 +126,15 @@ def send_purchase_receipt_email(payment, purchases):
         print(f"Error sending purchase receipt email: {str(e)}")
         return False
 
+def _ticket_breakdown(tickets):
+    """"1 × VIP, 2 × Regular" when the tickets are of more than one type, else ''."""
+    from collections import Counter
+    kinds = Counter(t._ticket_category() if hasattr(t, '_ticket_category') else 'General' for t in tickets)
+    if len(kinds) < 2:
+        return ''
+    return ', '.join(f"{n} × {name}" for name, n in kinds.items())
+
+
 def send_event_ticket_email(user, product, tickets, claim_account=False):
     """
     Send event ticket email to buyer.
@@ -154,6 +163,7 @@ def send_event_ticket_email(user, product, tickets, claim_account=False):
             'payment_reference': tickets[0].purchase.payment.reference if tickets else 'N/A',
             'ticket_ids': [str(ticket.ticket_id) for ticket in tickets],
             'library_url': f"{settings.FRONTEND_URL}/dashboard/buyer/library",
+            'ticket_breakdown': _ticket_breakdown(tickets),
             'claim_account': claim_account,
             'register_url': f"{settings.FRONTEND_URL}/register",
             'buyer_email': user.email,

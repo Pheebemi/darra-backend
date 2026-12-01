@@ -207,10 +207,10 @@ class OfflineTicketAdmin(admin.ModelAdmin):
         p = self._purchase(obj)
         return p.product.title if p else '—'
 
-    @admin.display(description='Ticket type')
+    @admin.display(description='Ticket types')
     def ticket_type(self, obj):
-        p = self._purchase(obj)
-        return p.selected_ticket_tier.display_name if p and p.selected_ticket_tier else '—'
+        parts = [f"{p.quantity} × {p.selected_ticket_tier.display_name}" for p in obj.purchases.all() if p.selected_ticket_tier]
+        return ', '.join(parts) or '—'
 
     @admin.display(description='Tickets')
     def ticket_count(self, obj):
@@ -226,20 +226,17 @@ class OfflineTicketAdmin(admin.ModelAdmin):
         return custom + super().get_urls()
 
     def issue_view(self, request):
-        """One simple form: pick the ticket, enter the buyer, press the button."""
+        """One simple form: pick the event, enter how many of each ticket type, enter the buyer."""
         if not self.can_issue(request):
             raise PermissionDenied
-        only_event = request.GET.get('event')
-        only_event = int(only_event) if only_event and only_event.isdigit() else None
-        # After issuing, the same ticket type stays selected for the next buyer.
-        initial = {'ticket': request.GET['ticket']} if request.GET.get('ticket') else None
-        form = IssueOfflineTicketsForm(request.POST or None, only_product_id=only_event, initial=initial)
+        raw = request.POST.get('event') if request.method == 'POST' else request.GET.get('event')
+        event_id = int(raw) if raw and raw.isdigit() else None
+        form = IssueOfflineTicketsForm(request.POST or None, event_id=event_id)
 
         if request.method == 'POST' and form.is_valid():
-            product, tier = form.selected()
             try:
                 result = issue_offline_tickets(
-                    product=product, tier=tier, quantity=form.cleaned_data['quantity'],
+                    product=form.event, lines=form.lines(),
                     buyer_name=form.cleaned_data['buyer_name'], buyer_email=form.cleaned_data['buyer_email'],
                     method=form.cleaned_data['method'], amount=form.cleaned_data['amount_paid'],
                     note=form.cleaned_data['note'], issued_by=request.user,
@@ -248,8 +245,8 @@ class OfflineTicketAdmin(admin.ModelAdmin):
                 form.add_error(None, str(exc))
             else:
                 self._report_issue(request, result, send_email=form.cleaned_data['send_email'])
-                url = reverse('admin:events_offlineticket_issue')
-                return HttpResponseRedirect(f"{url}?event={product.pk}&ticket={product.pk}:{tier.pk}")
+                # Back to the form for the next buyer, with the same event selected.
+                return HttpResponseRedirect(f"{reverse('admin:events_offlineticket_issue')}?event={form.event.pk}")
 
         context = {**self.admin_site.each_context(request), 'title': 'Issue offline tickets',
                    'form': form, 'opts': self.model._meta}
@@ -258,7 +255,7 @@ class OfflineTicketAdmin(admin.ModelAdmin):
     def _report_issue(self, request, result, send_email):
         payment, n = result.payment, len(result.tickets)
         link = format_html('<a href="{}">{}</a>', reverse('admin:events_offlineticket_change', args=[payment.pk]), payment.reference)
-        what = f"{n} ticket{'s' if n != 1 else ''} for {result.purchase.product.title}"
+        what = f"{n} ticket{'s' if n != 1 else ''} ({result.summary}) for {result.product.title}"
         if not send_email:
             messages.success(request, format_html("Issued {} to {} (not emailed). Reference {}.", what, result.user.email, link))
         elif email_offline_tickets(payment):
