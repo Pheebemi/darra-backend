@@ -77,7 +77,7 @@ class ProductAdmin(admin.ModelAdmin):
         if len(events) != 1 or queryset.count() != 1:
             self.message_user(request, "Select exactly one event, then run this action.", messages.WARNING)
             return None
-        return HttpResponseRedirect(f"{reverse('admin:payments_payment_issue_offline')}?event={events[0].pk}")
+        return HttpResponseRedirect(f"{reverse('admin:events_offlineticket_issue')}?event={events[0].pk}")
     readonly_fields = ('ticket_details_table', 'current_tickets_summary')
     
     formfield_overrides = {

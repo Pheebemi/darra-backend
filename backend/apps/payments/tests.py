@@ -20,7 +20,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from core.test_factories import make_payment, make_user, make_product, make_seller
-from users.models import BankDetail
+from users.models import BankDetail, User
 from .models import Payment, UserLibrary, PayoutRequest
 from .services import FlutterwaveService
 
@@ -544,7 +544,7 @@ class OfflineAdminTests(OfflineTicketBase):
         super().setUp()
         self.client = Client()
         self.client.force_login(self.staff)
-        self.url = reverse('admin:payments_payment_issue_offline')
+        self.url = reverse('admin:events_offlineticket_issue')
 
     def form(self, **kw):
         data = {'ticket': f'{self.event.pk}:{self.vip.pk}', 'quantity': '2', 'buyer_name': 'Amina Bello',
@@ -635,35 +635,95 @@ class OfflineAdminTests(OfflineTicketBase):
         self.assertEqual(res.status_code, 302)
         self.assertEqual(FastEventTicket.objects.count(), 0)
 
-    def test_the_payments_list_has_the_issue_button(self):
-        res = self.client.get(reverse('admin:payments_payment_changelist'))
+    def test_it_has_its_own_tab_with_the_issue_button(self):
+        res = self.client.get(reverse('admin:events_offlineticket_changelist'))
+        self.assertContains(res, 'Offline tickets')
         self.assertContains(res, 'Issue offline tickets')
         self.assertContains(res, self.url)
+        # It is no longer buried in the Payments list.
+        pay = self.client.get(reverse('admin:payments_payment_changelist'))
+        self.assertNotContains(pay, 'Issue offline tickets')
+        # The admin home lists it as its own entry under Events.
+        home = self.client.get(reverse('admin:index'))
+        self.assertContains(home, reverse('admin:events_offlineticket_changelist'))
+
+    def test_the_tab_lists_only_offline_tickets_with_readable_columns(self):
+        r = self.issue(quantity=2)
+        online = make_payment(status=Payment.PaymentStatus.SUCCESS)
+        free = self.issue(method='complimentary', note='Guest', buyer_email='vip@example.com', tier=self.regular)
+        res = self.client.get(reverse('admin:events_offlineticket_changelist'))
+        self.assertContains(res, r.payment.reference)
+        self.assertContains(res, free.payment.reference)
+        self.assertNotContains(res, online.reference)
+        self.assertContains(res, 'Taraba Social Media Festival')
+        self.assertContains(res, 'amina@example.com')
+        self.assertContains(res, '₦40,000.00')
+        self.assertContains(res, 'Free')
+
+    def test_a_sale_has_a_read_only_detail_page(self):
+        r = self.issue()
+        url = reverse('admin:events_offlineticket_change', args=[r.payment.pk])
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'GTB ref 12345')
+        self.assertNotContains(res, 'name="offline_note"')       # not editable
+        self.assertEqual(self.client.post(url, {'offline_note': 'tampered'}).status_code, 403)
+        r.payment.refresh_from_db()
+        self.assertEqual(r.payment.offline_note, 'GTB ref 12345')
+
+    def test_it_cannot_be_added_or_deleted_by_hand(self):
+        r = self.issue()
+        self.assertEqual(self.client.get(reverse('admin:events_offlineticket_add')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('admin:events_offlineticket_delete', args=[r.payment.pk])).status_code, 403)
+
+    def test_staff_need_the_permission_to_issue_not_just_staff_status(self):
+        from django.contrib.auth.models import Permission
+        clerk = make_user(is_staff=True)
+        view = Permission.objects.get(codename='view_offlineticket')
+        clerk.user_permissions.add(view)
+        c = Client(); c.force_login(clerk)
+        # Can look at the list, but there is no issue button and the form is refused.
+        res = c.get(reverse('admin:events_offlineticket_changelist'))
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, 'Issue offline tickets')
+        self.assertEqual(c.get(self.url).status_code, 403)
+        self.assertEqual(c.post(self.url, self.form()).status_code, 403)
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+        # Granting the permission opens it.
+        clerk.user_permissions.add(Permission.objects.get(codename='issue_offlineticket'))
+        c2 = Client(); c2.force_login(User.objects.get(pk=clerk.pk))
+        self.assertEqual(c2.get(self.url).status_code, 200)
 
     def test_the_resend_action_emails_again(self):
         r = self.issue()
-        res = self.client.post(reverse('admin:payments_payment_changelist'), {
-            'action': 'resend_offline_ticket_email', '_selected_action': [r.payment.pk]}, follow=True)
+        res = self.client.post(reverse('admin:events_offlineticket_changelist'), {
+            'action': 'resend_ticket_email', '_selected_action': [r.payment.pk]}, follow=True)
         self.assertEqual(len(mail.outbox), 1)
-        self.assertContains(res, 'Emailed the tickets for 1 payment')
+        self.assertContains(res, 'Emailed the tickets for 1 sale')
 
-    def test_resend_skips_online_payments(self):
-        online = make_payment(status=Payment.PaymentStatus.SUCCESS)
-        res = self.client.post(reverse('admin:payments_payment_changelist'), {
-            'action': 'resend_offline_ticket_email', '_selected_action': [online.pk]}, follow=True)
+    def test_resend_skips_voided_tickets(self):
+        r = self.issue()
+        offline.void_offline_payment(r.payment)
+        res = self.client.post(reverse('admin:events_offlineticket_changelist'), {
+            'action': 'resend_ticket_email', '_selected_action': [r.payment.pk]}, follow=True)
         self.assertEqual(len(mail.outbox), 0)
         self.assertContains(res, 'skipped')
 
-    def test_the_void_action_voids_offline_and_skips_online(self):
+    def test_the_void_action_voids_the_sale_and_never_touches_online_payments(self):
         r = self.issue(quantity=2)
         online = make_payment(status=Payment.PaymentStatus.SUCCESS)
-        res = self.client.post(reverse('admin:payments_payment_changelist'), {
-            'action': 'void_offline_tickets', '_selected_action': [r.payment.pk, online.pk]}, follow=True)
+        res = self.client.post(reverse('admin:events_offlineticket_changelist'), {
+            'action': 'void_tickets', '_selected_action': [r.payment.pk, online.pk]}, follow=True)
         r.payment.refresh_from_db(); online.refresh_from_db()
         self.assertEqual(r.payment.status, 'cancelled')
-        self.assertEqual(online.status, 'success')
+        self.assertEqual(online.status, 'success')            # not in this tab, so untouched
         self.assertContains(res, 'Voided 2 ticket')
-        self.assertContains(res, 'skipped')
+        # Voiding twice is reported, not repeated.
+        res = self.client.post(reverse('admin:events_offlineticket_changelist'), {
+            'action': 'void_tickets', '_selected_action': [r.payment.pk]}, follow=True)
+        self.assertContains(res, 'already voided')
+        self.vip.refresh_from_db()
+        self.assertEqual(self.vip.quantity_sold, 0)
 
     def test_the_event_list_action_jumps_to_the_form_with_that_event(self):
         res = self.client.post(reverse('admin:products_product_changelist'), {
