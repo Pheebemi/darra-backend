@@ -26,6 +26,15 @@ def run_password_validators(value, user=None):
     return value
 
 
+def is_unclaimed_offline_account(user):
+    """
+    A placeholder buyer created when staff issued tickets offline: never
+    verified and with no usable password. Every normal signup has a usable
+    password from the start, so this cannot match a real, self-made account.
+    """
+    return not user.is_verified and not user.has_usable_password()
+
+
 class UserRegistrationSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
 
@@ -33,11 +42,16 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         model = User
         fields = ['email', 'password', 'full_name', 'user_type', 'brand_name']
         extra_kwargs = {
-            'brand_name': {'required': False}
+            'brand_name': {'required': False},
+            # The automatic "email must be unique" check would also refuse the
+            # placeholder account made for an offline ticket buyer. validate_email
+            # below is the uniqueness check, and it knows about that one case.
+            'email': {'validators': []},
         }
 
     def validate_email(self, value):
-        if User.objects.filter(email=value).exists():
+        existing = User.objects.filter(email__iexact=value).first()
+        if existing and not is_unclaimed_offline_account(existing):
             raise serializers.ValidationError("A user with this email already exists.")
         return value
 
@@ -69,6 +83,19 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         if user_type == 'seller' and brand_name:
             validated_data['brand_slug'] = slugify(brand_name)
         
+        # Someone whose tickets were issued offline already has a placeholder
+        # account under this email. Signing up claims it, so those tickets are
+        # in their library once they verify the email (the OTP goes to that
+        # inbox, so only its owner can finish).
+        claimed = User.objects.filter(email__iexact=validated_data['email']).first()
+        if claimed and is_unclaimed_offline_account(claimed):
+            claimed.full_name = validated_data['full_name']
+            claimed.user_type = validated_data['user_type']
+            claimed.brand_name = brand_name
+            claimed.set_password(validated_data['password'])
+            claimed.save()
+            return claimed
+
         user = User.objects.create_user(
             email=validated_data['email'],
             password=validated_data['password'],

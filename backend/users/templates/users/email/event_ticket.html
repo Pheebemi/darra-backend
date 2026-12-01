@@ -31,7 +31,7 @@
             </tr>
             <tr>
                 <td style="padding:6px 0; color:#71717a;">Amount</td>
-                <td style="padding:6px 0; text-align:right;">&#8358;{{ total_amount }}</td>
+                <td style="padding:6px 0; text-align:right;">{% if total_amount == 0 %}Complimentary{% else %}&#8358;{{ total_amount }}{% endif %}</td>
             </tr>
             <tr>
                 <td style="padding:6px 0; color:#71717a;">Reference</td>
@@ -47,6 +47,17 @@
             </p>
         </div>
 
+        {% if claim_account %}
+        <p style="margin:0 0 24px; font-size:15px; line-height:1.5; color:#52525b;">
+            Want your tickets in one place? Create a free Darra account with
+            <strong>{{ buyer_email }}</strong> and they will be waiting in your library.
+        </p>
+        <p style="margin:0;">
+            <a href="{{ register_url }}" style="display:inline-block; background:#5465FF; color:#ffffff; text-decoration:none; padding:11px 22px; border-radius:999px; font-size:14px; font-weight:500;">
+                Create my account
+            </a>
+        </p>
+        {% else %}
         <p style="margin:0 0 24px; font-size:15px; line-height:1.5; color:#52525b;">
             Your tickets are also in your library if you need them again.
         </p>
@@ -56,6 +67,7 @@
                 Go to my library
             </a>
         </p>
+        {% endif %}
 
         <p style="margin:32px 0 0; padding-top:20px; border-top:1px solid #e4e4e7; font-size:13px; color:#a1a1aa;">
             Questions about the event? Contact the organiser directly.

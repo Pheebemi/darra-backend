@@ -8,6 +8,7 @@ from django.core.files import File
 from PIL import Image
 from django.core.files.storage import default_storage
 from .ticket_service import ticket_service
+from apps.payments.models import Payment
 
 User = get_user_model()
 
@@ -203,3 +204,18 @@ class EventTicket(models.Model):
     
     class Meta:
         ordering = ['-created_at']
+
+
+class OfflineTicket(Payment):
+    """
+    Staff-issued tickets for people who paid outside Darra (cash, transfer,
+    POS) or got a free ticket. A proxy of Payment — no table of its own — so the
+    Django admin can give it a tab of its own under Events, instead of burying
+    it among gateway payments. See apps.payments.offline for the logic.
+    """
+
+    class Meta:
+        proxy = True
+        verbose_name = 'Offline ticket'
+        verbose_name_plural = 'Offline tickets'
+        permissions = [('issue_offlineticket', 'Can issue, resend and void offline tickets')]

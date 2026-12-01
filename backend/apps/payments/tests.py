@@ -20,7 +20,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from core.test_factories import make_payment, make_user, make_product, make_seller
-from users.models import BankDetail
+from users.models import BankDetail, User
 from .models import Payment, UserLibrary, PayoutRequest
 from .services import FlutterwaveService
 
@@ -295,3 +295,443 @@ class PayoutSyncStatusTests(TestCase):
         self.payout.save()
         FlutterwaveService().sync_payout_status(self.payout)
         mock_get.assert_not_called()   # never re-queries a final payout
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Offline (staff-issued) tickets
+# ──────────────────────────────────────────────────────────────────────────
+import shutil
+import tempfile
+
+from django.core import mail
+from django.test import Client
+from django.urls import reverse
+
+from apps.events.fast_models import FastEventTicket
+from apps.payments import offline
+from apps.payments.models import Purchase, SellerCommission, SellerEarnings
+from core.test_factories import make_event, make_superuser
+from products.models import TicketTier
+
+_MEDIA = tempfile.mkdtemp(prefix='darra-test-media-')
+
+
+def tearDownModule():
+    shutil.rmtree(_MEDIA, ignore_errors=True)
+
+
+@override_settings(MEDIA_ROOT=_MEDIA)
+class OfflineTicketBase(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.seller = make_seller()
+        self.event = make_event(
+            owner=self.seller, title='Taraba Social Media Festival',
+            tiers=[('VIP', 20000, 5), ('Regular', 5000, 10)],
+        )
+        self.vip = self.event.ticket_tiers.get(name='VIP')
+        self.regular = self.event.ticket_tiers.get(name='Regular')
+        self.staff = make_superuser()
+
+    def issue(self, **kw):
+        args = dict(product=self.event, tier=self.vip, quantity=1, buyer_name='Amina Bello',
+                    buyer_email='amina@example.com', method='transfer', note='GTB ref 12345', issued_by=self.staff)
+        args.update(kw)
+        return offline.issue_offline_tickets(**args)
+
+
+class OfflineIssueTests(OfflineTicketBase):
+    def test_issues_a_complete_ticket_set(self):
+        r = self.issue(quantity=3)
+
+        self.assertEqual(len(r.tickets), 3)
+        self.assertEqual(r.payment.payment_provider, 'offline')
+        self.assertEqual(r.payment.status, 'success')
+        self.assertTrue(r.payment.reference.startswith('OFFLINE-'))
+        self.assertEqual(r.payment.issued_by, self.staff)
+        self.assertEqual(r.payment.offline_note, 'GTB ref 12345')
+        # Price defaults to tier price x quantity.
+        self.assertEqual(r.payment.amount, Decimal('60000.00'))
+        self.assertEqual(r.purchase.unit_price, Decimal('20000.00'))
+        # One library entry and one QR-coded PNG ticket per seat, like an online buy.
+        self.assertEqual(UserLibrary.objects.filter(user=r.user, product=self.event).count(), 3)
+        self.assertEqual(FastEventTicket.objects.filter(purchase=r.purchase).count(), 3)
+        for t in r.tickets:
+            self.assertTrue(t.ticket_png)
+        # The seats come off sale.
+        self.vip.refresh_from_db()
+        self.assertEqual(self.vip.quantity_sold, 3)
+        self.assertEqual(self.vip.remaining_quantity, 2)
+
+    def test_never_touches_seller_earnings(self):
+        self.issue(quantity=2)
+        self.assertEqual(SellerCommission.objects.count(), 0)
+        self.assertFalse(SellerEarnings.objects.filter(seller=self.seller).exists())
+
+    def test_custom_amount_is_recorded(self):
+        r = self.issue(quantity=2, amount=Decimal('35000'))
+        self.assertEqual(r.payment.amount, Decimal('35000.00'))
+        self.assertEqual(r.purchase.unit_price, Decimal('17500.00'))
+
+    def test_complimentary_is_free_and_needs_a_reason(self):
+        with self.assertRaises(offline.OfflineIssueError):
+            self.issue(method='complimentary', note='')
+        r = self.issue(method='complimentary', note='Influencer guest', amount=Decimal('9999'))
+        self.assertEqual(r.payment.amount, Decimal('0.00'))
+        self.assertEqual(r.purchase.total_price, Decimal('0.00'))
+
+    def test_cannot_oversell_and_creates_nothing_when_it_fails(self):
+        with self.assertRaises(offline.OfflineIssueError) as ctx:
+            self.issue(quantity=6)   # only 5 VIP exist
+        self.assertIn('Only 5', str(ctx.exception))
+        self.assertEqual(Payment.objects.filter(payment_provider='offline').count(), 0)
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+        self.vip.refresh_from_db()
+        self.assertEqual(self.vip.quantity_sold, 0)
+
+    def test_respects_tickets_already_sold_online(self):
+        TicketTier.objects.filter(pk=self.vip.pk).update(quantity_sold=4)
+        self.issue(quantity=1)
+        with self.assertRaises(offline.OfflineIssueError):
+            self.issue(quantity=1, buyer_email='other@example.com')
+
+    def test_rejects_inactive_tier_foreign_tier_and_non_events(self):
+        TicketTier.objects.filter(pk=self.vip.pk).update(is_active=False)
+        with self.assertRaises(offline.OfflineIssueError):
+            self.issue()
+        other = make_event(tiers=[('Gold', 1000, 5)]).ticket_tiers.get()
+        with self.assertRaises(offline.OfflineIssueError):
+            self.issue(tier=other)
+        with self.assertRaises(offline.OfflineIssueError):
+            self.issue(product=make_product(owner=self.seller), tier=self.regular)
+
+    def test_quantity_limits(self):
+        for bad in (0, -1, offline.MAX_TICKETS_PER_ISSUE + 1):
+            with self.assertRaises(offline.OfflineIssueError):
+                self.issue(quantity=bad, tier=self.regular)
+
+    def test_a_double_click_does_not_issue_twice(self):
+        self.issue(tier=self.regular)
+        with self.assertRaises(offline.OfflineIssueError) as ctx:
+            self.issue(tier=self.regular)
+        self.assertIn('just issued', str(ctx.exception))
+        self.assertEqual(FastEventTicket.objects.count(), 1)
+        # A different buyer, or a different ticket type, is fine.
+        self.issue(tier=self.regular, buyer_email='other@example.com')
+        self.issue(tier=self.vip)
+
+    def test_new_buyer_gets_an_unclaimed_placeholder_account(self):
+        r = self.issue(buyer_email='  Amina@Example.COM ')
+        self.assertTrue(r.user_created)
+        self.assertEqual(r.user.email, 'amina@example.com')
+        self.assertEqual(r.user.full_name, 'Amina Bello')
+        self.assertEqual(r.user.user_type, 'buyer')
+        self.assertFalse(r.user.is_verified)
+        self.assertFalse(r.user.has_usable_password())
+
+    def test_an_existing_account_is_reused_not_changed(self):
+        existing = make_user(email='amina@example.com', full_name='Amina B.')
+        r = self.issue(buyer_email='AMINA@example.com', buyer_name='Someone Else')
+        self.assertFalse(r.user_created)
+        self.assertEqual(r.user.pk, existing.pk)
+        existing.refresh_from_db()
+        self.assertEqual(existing.full_name, 'Amina B.')
+        self.assertTrue(existing.has_usable_password())
+
+
+class OfflineEmailTests(OfflineTicketBase):
+    def test_email_goes_to_the_buyer_with_one_qr_png_per_ticket(self):
+        r = self.issue(quantity=2)
+        self.assertTrue(offline.email_offline_tickets(r.payment))
+
+        self.assertEqual(len(mail.outbox), 1)
+        msg = mail.outbox[0]
+        self.assertEqual(msg.to, ['amina@example.com'])
+        self.assertIn('Taraba Social Media Festival', msg.subject)
+        pngs = [a for a in msg.attachments if a[0].startswith('ticket_') and a[0].endswith('.png')]
+        self.assertEqual(len(pngs), 2)
+        for _name, content, mimetype in pngs:
+            self.assertEqual(mimetype, 'image/png')
+            self.assertTrue(content.startswith(b'\x89PNG'))
+        self.assertIn(r.payment.reference, msg.body)
+
+    def test_a_new_buyer_is_invited_to_claim_their_account(self):
+        r = self.issue()
+        offline.email_offline_tickets(r.payment)
+        body = mail.outbox[0].body
+        self.assertIn('Create my account', body)
+        self.assertIn('amina@example.com', body)
+        self.assertNotIn('Go to my library', body)
+
+    def test_an_existing_account_gets_the_library_link_instead(self):
+        make_user(email='amina@example.com')
+        r = self.issue()
+        offline.email_offline_tickets(r.payment)
+        body = mail.outbox[0].body
+        self.assertIn('Go to my library', body)
+        self.assertNotIn('Create my account', body)
+
+    def test_free_tickets_say_complimentary(self):
+        r = self.issue(method='complimentary', note='Guest')
+        offline.email_offline_tickets(r.payment)
+        self.assertIn('Complimentary', mail.outbox[0].body)
+
+    def test_a_failed_email_is_reported_and_the_tickets_survive(self):
+        r = self.issue()
+        with override_settings(EMAIL_BACKEND='core.tests.FakePrimary'):
+            from core.tests import FakePrimary
+            FakePrimary.reset(); FakePrimary.fail = True
+            self.assertFalse(offline.email_offline_tickets(r.payment))
+        self.assertEqual(FastEventTicket.objects.filter(purchase__payment=r.payment).count(), 1)
+        # ...and the retry works.
+        self.assertTrue(offline.email_offline_tickets(r.payment))
+        self.assertEqual(len(mail.outbox), 1)
+
+
+class OfflineVoidAndGateTests(OfflineTicketBase):
+    def setUp(self):
+        super().setUp()
+        from rest_framework.test import APIClient
+        self.api = APIClient()
+        self.api.force_authenticate(self.seller)
+
+    def scan(self, ticket):
+        return self.api.post(f'/api/events/verify/{ticket.ticket_id}/')
+
+    def test_an_offline_ticket_scans_in_once_at_the_gate(self):
+        r = self.issue()
+        first = self.scan(r.tickets[0])
+        self.assertEqual(first.status_code, 200, first.content)
+        second = self.scan(r.tickets[0])
+        self.assertEqual(second.status_code, 400)
+        self.assertEqual(second.json()['error'], 'Ticket already used')
+
+    def test_voiding_stops_the_ticket_frees_the_seats_and_clears_the_library(self):
+        r = self.issue(quantity=2)
+        self.assertEqual(offline.void_offline_payment(r.payment), 2)
+
+        r.payment.refresh_from_db()
+        self.assertEqual(r.payment.status, 'cancelled')
+        self.vip.refresh_from_db()
+        self.assertEqual(self.vip.quantity_sold, 0)
+        self.assertEqual(UserLibrary.objects.filter(purchase=r.purchase).count(), 0)
+        res = self.scan(r.tickets[0])
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()['error'], 'Ticket cancelled')
+        # A second void is a no-op, not a double refund of the seats.
+        self.assertEqual(offline.void_offline_payment(r.payment), 0)
+        self.vip.refresh_from_db()
+        self.assertEqual(self.vip.quantity_sold, 0)
+
+    def test_only_offline_payments_can_be_voided(self):
+        online = make_payment(status=Payment.PaymentStatus.SUCCESS)
+        self.assertEqual(offline.void_offline_payment(online), 0)
+        online.refresh_from_db()
+        self.assertEqual(online.status, 'success')
+
+    def test_the_organiser_sees_offline_buyers_in_their_orders_but_earns_nothing(self):
+        self.issue(quantity=2)
+        res = self.api.get('/api/products/orders/')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.json()), 1)
+        earnings = self.api.get('/api/payments/seller/earnings/')
+        self.assertEqual(earnings.status_code, 200, earnings.content)
+        self.assertEqual(Decimal(str(earnings.json()['available_balance'])), Decimal('0'))
+
+
+class OfflineAdminTests(OfflineTicketBase):
+    def setUp(self):
+        super().setUp()
+        self.client = Client()
+        self.client.force_login(self.staff)
+        self.url = reverse('admin:events_offlineticket_issue')
+
+    def form(self, **kw):
+        data = {'ticket': f'{self.event.pk}:{self.vip.pk}', 'quantity': '2', 'buyer_name': 'Amina Bello',
+                'buyer_email': 'amina@example.com', 'method': 'transfer', 'amount_paid': '', 'note': 'GTB 1',
+                'send_email': 'on'}
+        data.update(kw)
+        return data
+
+    def test_the_page_lists_tickets_grouped_by_event_with_seats_left(self):
+        res = self.client.get(self.url)
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Taraba Social Media Festival')
+        self.assertContains(res, 'VIP · ₦20,000 · 5 left')
+        self.assertContains(res, 'Regular · ₦5,000 · 10 left')
+
+    def test_sold_out_and_inactive_tickets_are_not_offered(self):
+        TicketTier.objects.filter(pk=self.vip.pk).update(quantity_sold=5)
+        TicketTier.objects.filter(pk=self.regular.pk).update(is_active=False)
+        res = self.client.get(self.url)
+        self.assertNotContains(res, 'VIP ·')
+        self.assertContains(res, 'No event has tickets on sale')
+
+    def test_the_event_can_be_preselected(self):
+        other = make_event(title='Some Other Event', tiers=[('Gold', 1000, 5)])
+        res = self.client.get(self.url + f'?event={self.event.pk}')
+        self.assertContains(res, 'Taraba Social Media Festival')
+        self.assertNotContains(res, 'Some Other Event')
+        self.assertNotContains(res, other.title)
+
+    def test_issuing_creates_tickets_emails_the_buyer_and_confirms(self):
+        res = self.client.post(self.url, self.form(), follow=True)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(FastEventTicket.objects.count(), 2)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['amina@example.com'])
+        self.assertContains(res, 'Issued 2 tickets for Taraba Social Media Festival and emailed them to amina@example.com')
+        # Back on the form for the next buyer, same event selected.
+        self.assertContains(res, 'Issue offline tickets')
+        # ...and the same ticket type stays selected for the next buyer.
+        self.assertContains(res, f'<option value="{self.event.pk}:{self.vip.pk}" selected>')
+        payment = Payment.objects.get(payment_provider='offline')
+        self.assertEqual(payment.issued_by, self.staff)
+
+    def test_not_emailing_is_allowed(self):
+        data = self.form(); data.pop('send_email')
+        res = self.client.post(self.url, data, follow=True)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertContains(res, 'not emailed')
+        self.assertEqual(FastEventTicket.objects.count(), 2)
+
+    def test_a_failed_email_still_issues_the_tickets_and_says_how_to_retry(self):
+        from core.tests import FakePrimary
+        FakePrimary.reset(); FakePrimary.fail = True
+        with override_settings(EMAIL_BACKEND='core.tests.FakePrimary'):
+            res = self.client.post(self.url, self.form(), follow=True)
+        self.assertEqual(FastEventTicket.objects.count(), 2)
+        self.assertContains(res, 'email did NOT send')
+        self.assertContains(res, 'Resend ticket email')
+
+    def test_bad_input_shows_errors_and_creates_nothing(self):
+        for bad in ({'buyer_email': 'not-an-email'}, {'buyer_name': ''}, {'quantity': '0'},
+                    {'ticket': ''}, {'method': 'complimentary', 'note': ''}):
+            res = self.client.post(self.url, self.form(**bad))
+            self.assertEqual(res.status_code, 200)
+            self.assertContains(res, 'errorlist')
+        self.assertEqual(Payment.objects.filter(payment_provider='offline').count(), 0)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_overselling_shows_a_plain_message(self):
+        res = self.client.post(self.url, self.form(quantity='9'))
+        self.assertContains(res, 'Only 5')
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+
+    def test_a_double_submit_is_stopped(self):
+        self.client.post(self.url, self.form())
+        res = self.client.post(self.url, self.form())
+        self.assertContains(res, 'just issued')
+        self.assertEqual(FastEventTicket.objects.count(), 2)
+
+    def test_only_staff_can_use_it(self):
+        anon = Client()
+        res = anon.get(self.url)
+        self.assertEqual(res.status_code, 302)
+        self.assertIn('login', res['Location'])
+        seller = Client(); seller.force_login(self.seller)
+        self.assertEqual(seller.get(self.url).status_code, 302)   # not staff
+        res = seller.post(self.url, self.form())
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+
+    def test_it_has_its_own_tab_with_the_issue_button(self):
+        res = self.client.get(reverse('admin:events_offlineticket_changelist'))
+        self.assertContains(res, 'Offline tickets')
+        self.assertContains(res, 'Issue offline tickets')
+        self.assertContains(res, self.url)
+        # It is no longer buried in the Payments list.
+        pay = self.client.get(reverse('admin:payments_payment_changelist'))
+        self.assertNotContains(pay, 'Issue offline tickets')
+        # The admin home lists it as its own entry under Events.
+        home = self.client.get(reverse('admin:index'))
+        self.assertContains(home, reverse('admin:events_offlineticket_changelist'))
+
+    def test_the_tab_lists_only_offline_tickets_with_readable_columns(self):
+        r = self.issue(quantity=2)
+        online = make_payment(status=Payment.PaymentStatus.SUCCESS)
+        free = self.issue(method='complimentary', note='Guest', buyer_email='vip@example.com', tier=self.regular)
+        res = self.client.get(reverse('admin:events_offlineticket_changelist'))
+        self.assertContains(res, r.payment.reference)
+        self.assertContains(res, free.payment.reference)
+        self.assertNotContains(res, online.reference)
+        self.assertContains(res, 'Taraba Social Media Festival')
+        self.assertContains(res, 'amina@example.com')
+        self.assertContains(res, '₦40,000.00')
+        self.assertContains(res, 'Free')
+
+    def test_a_sale_has_a_read_only_detail_page(self):
+        r = self.issue()
+        url = reverse('admin:events_offlineticket_change', args=[r.payment.pk])
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'GTB ref 12345')
+        self.assertNotContains(res, 'name="offline_note"')       # not editable
+        self.assertEqual(self.client.post(url, {'offline_note': 'tampered'}).status_code, 403)
+        r.payment.refresh_from_db()
+        self.assertEqual(r.payment.offline_note, 'GTB ref 12345')
+
+    def test_it_cannot_be_added_or_deleted_by_hand(self):
+        r = self.issue()
+        self.assertEqual(self.client.get(reverse('admin:events_offlineticket_add')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('admin:events_offlineticket_delete', args=[r.payment.pk])).status_code, 403)
+
+    def test_staff_need_the_permission_to_issue_not_just_staff_status(self):
+        from django.contrib.auth.models import Permission
+        clerk = make_user(is_staff=True)
+        view = Permission.objects.get(codename='view_offlineticket')
+        clerk.user_permissions.add(view)
+        c = Client(); c.force_login(clerk)
+        # Can look at the list, but there is no issue button and the form is refused.
+        res = c.get(reverse('admin:events_offlineticket_changelist'))
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, 'Issue offline tickets')
+        self.assertEqual(c.get(self.url).status_code, 403)
+        self.assertEqual(c.post(self.url, self.form()).status_code, 403)
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+        # Granting the permission opens it.
+        clerk.user_permissions.add(Permission.objects.get(codename='issue_offlineticket'))
+        c2 = Client(); c2.force_login(User.objects.get(pk=clerk.pk))
+        self.assertEqual(c2.get(self.url).status_code, 200)
+
+    def test_the_resend_action_emails_again(self):
+        r = self.issue()
+        res = self.client.post(reverse('admin:events_offlineticket_changelist'), {
+            'action': 'resend_ticket_email', '_selected_action': [r.payment.pk]}, follow=True)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertContains(res, 'Emailed the tickets for 1 sale')
+
+    def test_resend_skips_voided_tickets(self):
+        r = self.issue()
+        offline.void_offline_payment(r.payment)
+        res = self.client.post(reverse('admin:events_offlineticket_changelist'), {
+            'action': 'resend_ticket_email', '_selected_action': [r.payment.pk]}, follow=True)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertContains(res, 'skipped')
+
+    def test_the_void_action_voids_the_sale_and_never_touches_online_payments(self):
+        r = self.issue(quantity=2)
+        online = make_payment(status=Payment.PaymentStatus.SUCCESS)
+        res = self.client.post(reverse('admin:events_offlineticket_changelist'), {
+            'action': 'void_tickets', '_selected_action': [r.payment.pk, online.pk]}, follow=True)
+        r.payment.refresh_from_db(); online.refresh_from_db()
+        self.assertEqual(r.payment.status, 'cancelled')
+        self.assertEqual(online.status, 'success')            # not in this tab, so untouched
+        self.assertContains(res, 'Voided 2 ticket')
+        # Voiding twice is reported, not repeated.
+        res = self.client.post(reverse('admin:events_offlineticket_changelist'), {
+            'action': 'void_tickets', '_selected_action': [r.payment.pk]}, follow=True)
+        self.assertContains(res, 'already voided')
+        self.vip.refresh_from_db()
+        self.assertEqual(self.vip.quantity_sold, 0)
+
+    def test_the_event_list_action_jumps_to_the_form_with_that_event(self):
+        res = self.client.post(reverse('admin:products_product_changelist'), {
+            'action': 'issue_offline_tickets', '_selected_action': [self.event.pk]})
+        self.assertEqual(res.status_code, 302)
+        self.assertEqual(res['Location'], f'{self.url}?event={self.event.pk}')
+        # Selecting two, or a non-event, does not redirect.
+        res = self.client.post(reverse('admin:products_product_changelist'), {
+            'action': 'issue_offline_tickets', '_selected_action': [self.event.pk, make_event().pk]})
+        self.assertEqual(res.status_code, 302)
+        self.assertNotIn('issue-offline', res['Location'])

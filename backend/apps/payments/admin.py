@@ -3,9 +3,9 @@ from .models import Payment, Purchase, UserLibrary, SellerCommission, PayoutRequ
 
 @admin.register(Payment)
 class PaymentAdmin(admin.ModelAdmin):
-    list_display = ['reference', 'user', 'amount', 'currency', 'status', 'created_at']
-    list_filter = ['status', 'currency', 'created_at']
-    search_fields = ['reference', 'user__email', 'paystack_transaction_id']
+    list_display = ['reference', 'user', 'amount', 'currency', 'status', 'payment_provider', 'offline_method', 'created_at']
+    list_filter = ['status', 'payment_provider', 'offline_method', 'currency', 'created_at']
+    search_fields = ['reference', 'user__email', 'paystack_transaction_id', 'offline_note']
     readonly_fields = ['reference', 'created_at', 'updated_at']
     ordering = ['-created_at']
 

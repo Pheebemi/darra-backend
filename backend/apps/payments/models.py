@@ -12,6 +12,15 @@ class Payment(models.Model):
     class PaymentProvider(models.TextChoices):
         PAYSTACK = 'paystack', 'Paystack'
         FLUTTERWAVE = 'flutterwave', 'Flutterwave'
+        # Tickets staff issue by hand for money collected outside Darra
+        # (cash, bank transfer, POS) or given free. No gateway is involved.
+        OFFLINE = 'offline', 'Offline'
+
+    class OfflineMethod(models.TextChoices):
+        CASH = 'cash', 'Cash'
+        TRANSFER = 'transfer', 'Bank transfer'
+        POS = 'pos', 'POS'
+        COMPLIMENTARY = 'complimentary', 'Complimentary (free)'
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='payments')
     reference = models.CharField(max_length=100, unique=True)
@@ -24,8 +33,20 @@ class Payment(models.Model):
     gateway_response = models.TextField(blank=True, null=True)
     channel = models.CharField(max_length=50, blank=True, null=True)
     ip_address = models.GenericIPAddressField(blank=True, null=True)
+    # Audit trail for offline (staff-issued) tickets — who issued them, how the
+    # money was collected, and a free-text reference such as a transfer ref.
+    offline_method = models.CharField(max_length=20, choices=OfflineMethod.choices, blank=True, default='')
+    offline_note = models.CharField(max_length=255, blank=True, default='')
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='offline_issued_payments',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def is_offline(self):
+        return self.payment_provider == self.PaymentProvider.OFFLINE
 
     def __str__(self):
         return f"{self.user.email} - {self.reference} - {self.status}"

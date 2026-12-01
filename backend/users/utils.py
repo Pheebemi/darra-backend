@@ -126,8 +126,14 @@ def send_purchase_receipt_email(payment, purchases):
         print(f"Error sending purchase receipt email: {str(e)}")
         return False
 
-def send_event_ticket_email(user, product, tickets):
-    """Send event ticket email to buyer"""
+def send_event_ticket_email(user, product, tickets, claim_account=False):
+    """
+    Send event ticket email to buyer.
+
+    `claim_account` is for offline-issued tickets, where the buyer has no Darra
+    account yet: the email then tells them to sign up with this address to see
+    their tickets in their library.
+    """
     try:
         # Create a request with anonymous user to avoid context processor conflicts
         request_factory = RequestFactory()
@@ -148,6 +154,9 @@ def send_event_ticket_email(user, product, tickets):
             'payment_reference': tickets[0].purchase.payment.reference if tickets else 'N/A',
             'ticket_ids': [str(ticket.ticket_id) for ticket in tickets],
             'library_url': f"{settings.FRONTEND_URL}/dashboard/buyer/library",
+            'claim_account': claim_account,
+            'register_url': f"{settings.FRONTEND_URL}/register",
+            'buyer_email': user.email,
         }
         
         # Render the HTML email with RequestContext

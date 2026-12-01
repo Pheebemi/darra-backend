@@ -1,4 +1,6 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.http import HttpResponseRedirect
+from django.urls import reverse
 from django.db import models
 from django import forms
 from django.utils.html import format_html
@@ -66,6 +68,16 @@ class ProductAdmin(admin.ModelAdmin):
     search_fields = ('title', 'owner__email', 'product_type', 'ticket_category__name')
     list_filter = ('is_featured', 'is_published', 'product_type', 'ticket_category', 'created_at')
     list_editable = ('is_featured', 'is_published')
+    actions = ['issue_offline_tickets']
+
+    @admin.action(description="Issue offline tickets for this event…")
+    def issue_offline_tickets(self, request, queryset):
+        """Jump to the offline-ticket form with this event preselected."""
+        events = [p for p in queryset if p.product_type == 'event']
+        if len(events) != 1 or queryset.count() != 1:
+            self.message_user(request, "Select exactly one event, then run this action.", messages.WARNING)
+            return None
+        return HttpResponseRedirect(f"{reverse('admin:events_offlineticket_issue')}?event={events[0].pk}")
     readonly_fields = ('ticket_details_table', 'current_tickets_summary')
     
     formfield_overrides = {

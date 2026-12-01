@@ -275,7 +275,7 @@ export default function ProductDetailClient({ product }: { product: Product }) {
                 Event
               </span>
               {product.is_featured && (
-                <span className="inline-block rounded-full bg-white px-3 py-1 text-xs font-semibold uppercase tracking-wider text-ink">
+                <span className="inline-block rounded-full bg-white px-3 py-1 text-xs font-semibold uppercase tracking-wider text-ink-dark">
                   ★ {product.featured_label?.trim() || "Featured"}
                 </span>
               )}

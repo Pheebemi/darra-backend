@@ -1,0 +1,54 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
+  <a href="{% url 'admin:events_offlineticket_changelist' %}">Offline tickets</a> &rsaquo;
+  Issue offline tickets
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <p style="max-width:640px;line-height:1.5">
+    Use this for people who paid <strong>outside Darra</strong> (cash, bank transfer, POS) or who get a free ticket.
+    They get the same QR ticket as an online buyer, it works on the same scanner, and the seat is taken off sale.
+    It does <strong>not</strong> add to the seller's earnings or withdrawable balance.
+  </p>
+
+  {% if not form.fields.ticket.choices|length > 1 %}
+    <p class="errornote">No event has tickets on sale right now.</p>
+  {% else %}
+  <form method="post" id="issue-offline-form" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}<p class="errornote">{{ form.non_field_errors }}</p>{% endif %}
+    <fieldset class="module aligned">
+      {% for field in form %}
+      <div class="form-row{% if field.errors %} errors{% endif %}">
+        {{ field.errors }}
+        {% if field.name == 'send_email' %}
+          <div class="checkbox-row">{{ field }} <label class="vCheckboxLabel" for="{{ field.id_for_label }}">{{ field.label }}</label></div>
+        {% else %}
+          <div>
+            <label for="{{ field.id_for_label }}"{% if field.field.required %} class="required"{% endif %}>{{ field.label }}:</label>
+            {{ field }}
+            {% if field.help_text %}<div class="help">{{ field.help_text }}</div>{% endif %}
+          </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </fieldset>
+    <div class="submit-row">
+      <input type="submit" value="Issue tickets" class="default" id="issue-offline-submit">
+    </div>
+  </form>
+  <script>
+    // Stop a double-click from submitting twice.
+    document.getElementById('issue-offline-form').addEventListener('submit', function () {
+      var b = document.getElementById('issue-offline-submit'); b.disabled = true; b.value = 'Issuing…';
+    });
+  </script>
+  {% endif %}
+</div>
+{% endblock %}

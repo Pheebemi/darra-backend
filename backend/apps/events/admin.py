@@ -1,5 +1,14 @@
-from django.contrib import admin
-from .models import EventTicket
+from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
+from django.http import HttpResponseRedirect
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
+from django.utils.html import format_html
+
+from apps.payments.forms import IssueOfflineTicketsForm
+from apps.payments.models import Payment
+from apps.payments.offline import OfflineIssueError, email_offline_tickets, issue_offline_tickets, void_offline_payment
+from .models import EventTicket, OfflineTicket
 from .fast_models import FastEventTicket
 
 @admin.register(EventTicket)
@@ -139,3 +148,159 @@ class FastEventTicketAdmin(admin.ModelAdmin):
         return "No PNG ticket generated"
     ticket_png_display.allow_tags = True
     ticket_png_display.short_description = "PNG Ticket Preview"
+
+
+@admin.register(OfflineTicket)
+class OfflineTicketAdmin(admin.ModelAdmin):
+    """
+    The "Offline tickets" tab: tickets staff issue by hand for people who paid
+    outside Darra (cash, transfer, POS) or got one free. The list shows only
+    those; the "Issue offline tickets" button opens a one-page form.
+    """
+    change_list_template = 'admin/events/offlineticket/change_list.html'
+    list_display = ['reference', 'buyer', 'event_name', 'ticket_type', 'ticket_count', 'amount_paid',
+                    'offline_method', 'status', 'issued_by', 'created_at']
+    list_filter = ['status', 'offline_method', 'created_at']
+    search_fields = ['reference', 'user__email', 'user__full_name', 'offline_note', 'purchases__product__title']
+    list_select_related = ['user', 'issued_by']
+    ordering = ['-created_at']
+    actions = ['resend_ticket_email', 'void_tickets']
+    fields = ['reference', 'status', 'buyer', 'event_name', 'ticket_type', 'ticket_count', 'amount_paid',
+              'offline_method', 'offline_note', 'issued_by', 'created_at']
+    readonly_fields = fields
+
+    # Tickets are issued through the form and cancelled through "Void", never
+    # edited or deleted by hand: that keeps the seat count and the audit trail honest.
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def can_issue(self, request):
+        user = request.user
+        return user.is_active and user.is_staff and (user.is_superuser or user.has_perm('events.issue_offlineticket'))
+
+    def get_queryset(self, request):
+        return (super().get_queryset(request)
+                .filter(payment_provider=Payment.PaymentProvider.OFFLINE)
+                .prefetch_related('purchases__product', 'purchases__selected_ticket_tier'))
+
+    def changelist_view(self, request, extra_context=None):
+        extra_context = {**(extra_context or {}), 'can_issue': self.can_issue(request)}
+        return super().changelist_view(request, extra_context)
+
+    # ── list columns ───────────────────────────────────────────────────────
+    @admin.display(description='Buyer')
+    def buyer(self, obj):
+        return f"{obj.user.full_name} <{obj.user.email}>" if obj.user.full_name else obj.user.email
+
+    def _purchase(self, obj):
+        purchases = list(obj.purchases.all())
+        return purchases[0] if purchases else None
+
+    @admin.display(description='Event')
+    def event_name(self, obj):
+        p = self._purchase(obj)
+        return p.product.title if p else '—'
+
+    @admin.display(description='Ticket type')
+    def ticket_type(self, obj):
+        p = self._purchase(obj)
+        return p.selected_ticket_tier.display_name if p and p.selected_ticket_tier else '—'
+
+    @admin.display(description='Tickets')
+    def ticket_count(self, obj):
+        return sum(p.quantity for p in obj.purchases.all())
+
+    @admin.display(description='Amount paid')
+    def amount_paid(self, obj):
+        return 'Free' if obj.amount == 0 else f"₦{obj.amount:,.2f}"
+
+    # ── the issue form ─────────────────────────────────────────────────────
+    def get_urls(self):
+        custom = [path('issue/', self.admin_site.admin_view(self.issue_view), name='events_offlineticket_issue')]
+        return custom + super().get_urls()
+
+    def issue_view(self, request):
+        """One simple form: pick the ticket, enter the buyer, press the button."""
+        if not self.can_issue(request):
+            raise PermissionDenied
+        only_event = request.GET.get('event')
+        only_event = int(only_event) if only_event and only_event.isdigit() else None
+        # After issuing, the same ticket type stays selected for the next buyer.
+        initial = {'ticket': request.GET['ticket']} if request.GET.get('ticket') else None
+        form = IssueOfflineTicketsForm(request.POST or None, only_product_id=only_event, initial=initial)
+
+        if request.method == 'POST' and form.is_valid():
+            product, tier = form.selected()
+            try:
+                result = issue_offline_tickets(
+                    product=product, tier=tier, quantity=form.cleaned_data['quantity'],
+                    buyer_name=form.cleaned_data['buyer_name'], buyer_email=form.cleaned_data['buyer_email'],
+                    method=form.cleaned_data['method'], amount=form.cleaned_data['amount_paid'],
+                    note=form.cleaned_data['note'], issued_by=request.user,
+                )
+            except OfflineIssueError as exc:
+                form.add_error(None, str(exc))
+            else:
+                self._report_issue(request, result, send_email=form.cleaned_data['send_email'])
+                url = reverse('admin:events_offlineticket_issue')
+                return HttpResponseRedirect(f"{url}?event={product.pk}&ticket={product.pk}:{tier.pk}")
+
+        context = {**self.admin_site.each_context(request), 'title': 'Issue offline tickets',
+                   'form': form, 'opts': self.model._meta}
+        return TemplateResponse(request, 'admin/events/offlineticket/issue_offline.html', context)
+
+    def _report_issue(self, request, result, send_email):
+        payment, n = result.payment, len(result.tickets)
+        link = format_html('<a href="{}">{}</a>', reverse('admin:events_offlineticket_change', args=[payment.pk]), payment.reference)
+        what = f"{n} ticket{'s' if n != 1 else ''} for {result.purchase.product.title}"
+        if not send_email:
+            messages.success(request, format_html("Issued {} to {} (not emailed). Reference {}.", what, result.user.email, link))
+        elif email_offline_tickets(payment):
+            messages.success(request, format_html("Issued {} and emailed them to {}. Reference {}.", what, result.user.email, link))
+        else:
+            messages.warning(request, format_html(
+                "Issued {} to {}, but the email did NOT send. The tickets are saved: tick {} in the list and run "
+                "\"Resend ticket email\" to try again.", what, result.user.email, link))
+
+    # ── actions ────────────────────────────────────────────────────────────
+    @admin.action(description="Resend ticket email")
+    def resend_ticket_email(self, request, queryset):
+        if not self.can_issue(request):
+            raise PermissionDenied
+        sent = failed = skipped = 0
+        for payment in queryset:
+            if payment.status != Payment.PaymentStatus.SUCCESS:
+                skipped += 1
+            elif email_offline_tickets(payment):
+                sent += 1
+            else:
+                failed += 1
+        if sent:
+            messages.success(request, f"Emailed the tickets for {sent} sale(s).")
+        if failed:
+            messages.error(request, f"{failed} email(s) failed to send. Try again in a minute.")
+        if skipped:
+            messages.warning(request, f"{skipped} selected sale(s) were skipped: voided tickets can't be emailed.")
+
+    @admin.action(description="Void tickets (stops them working, frees the seats)")
+    def void_tickets(self, request, queryset):
+        if not self.can_issue(request):
+            raise PermissionDenied
+        sales = voided = skipped = 0
+        for payment in queryset:
+            count = void_offline_payment(payment)
+            if count:
+                sales += 1
+                voided += count
+            else:
+                skipped += 1
+        if sales:
+            messages.success(request, f"Voided {voided} ticket(s) across {sales} sale(s). They no longer scan, and the seats are back on sale.")
+        if skipped:
+            messages.warning(request, f"{skipped} selected sale(s) were skipped: they were already voided.")

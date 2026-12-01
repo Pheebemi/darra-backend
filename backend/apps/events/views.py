@@ -174,6 +174,10 @@ def verify_ticket(request, ticket_id):
         if ticket.event.owner != request.user:
             return Response({'error': 'Unauthorized'}, status=status.HTTP_403_FORBIDDEN)
         
+        # A voided ticket (its payment was cancelled) must never admit anyone.
+        if ticket.purchase and ticket.purchase.payment.status == 'cancelled':
+            return Response({'error': 'Ticket cancelled'}, status=status.HTTP_400_BAD_REQUEST)
+
         # Check if ticket is already used
         if ticket.is_used:
             return Response({
