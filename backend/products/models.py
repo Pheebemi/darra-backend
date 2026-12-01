@@ -201,6 +201,22 @@ class Product(models.Model):
         help_text='Unpublished products are hidden from buyers but keep their sales history.',
     )
 
+    # Admin-only: pins a product to the top of every listing and promotes it
+    # across the site (home spotlight, announcement bar, badges). Used for
+    # partner events. It is read-only in the serializer so a seller can never
+    # promote their own product — only staff can, from the Django admin.
+    is_featured = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text='Pin this product first everywhere and promote it site-wide. Staff only.',
+    )
+    featured_label = models.CharField(
+        max_length=60,
+        blank=True,
+        default='',
+        help_text='Short badge text, e.g. "Official partner event". Blank uses "Featured".',
+    )
+
     # For events/tickets
     event_date = models.DateTimeField(blank=True, null=True)
     event_end_date = models.DateTimeField(blank=True, null=True)

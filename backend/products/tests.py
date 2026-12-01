@@ -1496,3 +1496,65 @@ class EventLocationCoordinatesTests(TestCase):
 
         serializer = ProductUpdateSerializer(data={'latitude': '11.361234'}, partial=True)
         self.assertTrue(serializer.is_valid(), serializer.errors)
+
+
+class FeaturedProductTests(TestCase):
+    """
+    A partner event is pinned first on every listing, whatever the buyer sorts
+    by, and only staff can promote a product.
+    """
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        cache.clear()
+        self.api = APIClient()
+        self.seller = make_seller()
+        # A cheap, old, alphabetically-last product: it would be last under
+        # every sort unless the featured pin wins.
+        self.partner = make_product(owner=self.seller, title='Zz Taraba Festival',
+                                    price=Decimal('9999'), is_featured=True,
+                                    featured_label='Official partner event')
+        self.partner.created_at = self.partner.created_at.replace(year=2020)
+        self.partner.save(update_fields=['created_at'])
+        for i in range(5):
+            make_product(owner=self.seller, title=f'Item {i}', price=Decimal(str(100 + i)))
+
+    def _first(self, query=''):
+        res = self.api.get('/api/products/' + query)
+        self.assertEqual(res.status_code, 200)
+        return res.data['results'][0]
+
+    def test_featured_is_first_under_every_sort(self):
+        for ordering in ('newest', 'oldest', 'price_asc', 'price_desc', 'title'):
+            first = self._first(f'?ordering={ordering}')
+            self.assertEqual(first['title'], 'Zz Taraba Festival', ordering)
+
+    def test_featured_is_first_in_search_and_exposes_its_label(self):
+        first = self._first('?search=Item')  # does not match the title...
+        # ...so it is not forced into unrelated results.
+        self.assertNotEqual(first['title'], 'Zz Taraba Festival')
+        first = self._first('?search=Taraba')
+        self.assertTrue(first['is_featured'])
+        self.assertEqual(first['featured_label'], 'Official partner event')
+
+    def test_featured_filter_returns_only_featured(self):
+        res = self.api.get('/api/products/?featured=1')
+        self.assertEqual([p['title'] for p in res.data['results']], ['Zz Taraba Festival'])
+
+    def test_unpublished_featured_product_is_still_hidden(self):
+        self.partner.is_published = False
+        self.partner.save(update_fields=['is_published'])
+        res = self.api.get('/api/products/?featured=1')
+        self.assertEqual(res.data['results'], [])
+
+    def test_a_seller_cannot_promote_their_own_product(self):
+        from rest_framework.test import APIClient
+        client = APIClient()
+        client.force_authenticate(self.seller)
+        mine = make_product(owner=self.seller, title='My Own Thing')
+        res = client.patch(f'/api/products/my-products/{mine.id}/',
+                           {'is_featured': True, 'featured_label': 'Fake partner'}, format='json')
+        self.assertIn(res.status_code, (200, 400), res.content)
+        mine.refresh_from_db()
+        self.assertFalse(mine.is_featured)
+        self.assertEqual(mine.featured_label, '')

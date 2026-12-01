@@ -285,7 +285,10 @@ class ProductListView(generics.ListAPIView):
         ticket_category = self.request.query_params.get('ticket_category', None)
         search = self.request.query_params.get('search', None)
         ordering = self.request.query_params.get('ordering', 'newest')
+        featured = self.request.query_params.get('featured', None)
 
+        if featured in ('1', 'true', 'True'):
+            queryset = queryset.filter(is_featured=True)
         if product_type:
             queryset = queryset.filter(product_type=product_type)
         if ticket_category:
@@ -301,7 +304,10 @@ class ProductListView(generics.ListAPIView):
         # A deterministic order is required, not just nice to have: without it
         # the database can return rows in any order and the same product can
         # appear on two pages while another is never shown. `id` breaks ties.
-        return queryset.order_by(self.ORDERING.get(ordering, '-created_at'), '-id')
+        #
+        # Featured (partner) products always come first, whatever the sort:
+        # the sort the buyer picked orders everything else.
+        return queryset.order_by('-is_featured', self.ORDERING.get(ordering, '-created_at'), '-id')
 
 class PublicProductDetailView(generics.RetrieveAPIView):
     serializer_class = ProductSerializer
