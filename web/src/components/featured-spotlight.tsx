@@ -51,7 +51,7 @@ export function FeaturedSpotlight() {
             )}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-4">
-            <span className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 font-semibold text-ink transition-colors group-hover:bg-brand-100">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 font-semibold text-ink-dark transition-colors group-hover:bg-brand-100">
               {product.is_ticket_event ? "Get your ticket" : "View"} <ArrowRight className="h-4 w-4" />
             </span>
             {price !== null && (
