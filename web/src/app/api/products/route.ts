@@ -11,6 +11,7 @@ const FORWARDED = [
   "ticket_category",
   "search",
   "ordering",
+  "featured",
   "page",
   "page_size",
 ];

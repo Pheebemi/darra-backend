@@ -164,9 +164,11 @@ class ProductSerializer(serializers.ModelSerializer):
             'cover_image', 'has_file', 'file_url', 'cover_image_url', 'thumbnail_url',
             'created_at', 'event_date', 'event_end_date', 'venue_name', 'location', 'latitude', 'longitude', 'speakers', 'ticket_quantity',
             'seller_name', 'seller_id', 'ticket_category', 'ticket_tiers', 'is_ticket_event',
-            'is_published', 'average_rating', 'review_count',
+            'is_published', 'average_rating', 'review_count', 'is_featured', 'featured_label',
         ]
-        read_only_fields = ['owner', 'created_at', 'slug']
+        # is_featured / featured_label are staff-only (Django admin): a seller
+        # must never be able to promote their own product through the API.
+        read_only_fields = ['owner', 'created_at', 'slug', 'is_featured', 'featured_label']
 
     def get_average_rating(self, obj):
         """

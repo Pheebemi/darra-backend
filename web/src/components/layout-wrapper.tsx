@@ -1,5 +1,6 @@
 "use client";
 import { usePathname } from "next/navigation";
+import { FeaturedBar } from "@/components/featured-bar";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { SupportChat } from "@/components/support-chat";
@@ -16,6 +17,7 @@ export function LayoutWrapper({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <FeaturedBar />
       <SiteHeader />
       <main className="min-h-[calc(100dvh-8rem)]">{children}</main>
       <SiteFooter />

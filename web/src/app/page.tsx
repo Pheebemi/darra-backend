@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { SafeImage } from "@/components/safe-image";
+import { FeaturedSpotlight } from "@/components/featured-spotlight";
+import { featuredLabel } from "@/lib/featured";
 import { useEffect, useMemo, useState } from "react";
 import { Search, ShoppingBag, Store, Shield, Download, QrCode, Wallet, ArrowRight, Sparkles } from "lucide-react";
 
@@ -15,6 +17,8 @@ type Product = {
   cover_image?: string;
   ticket_tiers?: TicketTier[];
   is_ticket_event?: boolean;
+  is_featured?: boolean;
+  featured_label?: string;
 };
 
 export default function Home() {
@@ -44,6 +48,9 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-page">
+
+      {/* ── Partner / featured product (staff-promoted) ──────────────── */}
+      <FeaturedSpotlight />
 
       {/* ── Hero ─────────────────────────────────────────────────────── */}
       <section className="mx-auto max-w-7xl px-5 sm:px-16">
@@ -284,7 +291,7 @@ function ProductCard({ product }: { product: Product }) {
   return (
     <Link
       href={`/products/${product.slug || product.id}`}
-      className="group overflow-hidden rounded-3xl border border-line bg-surface transition-shadow duration-300 hover:shadow-xl"
+      className={`group overflow-hidden rounded-3xl border bg-surface transition-shadow duration-300 hover:shadow-xl ${product.is_featured ? "border-brand-500 ring-2 ring-brand-500" : "border-line"}`}
     >
       <div className="relative h-52 overflow-hidden bg-brand-soft">
         {product.cover_image ? (
@@ -297,6 +304,11 @@ function ProductCard({ product }: { product: Product }) {
         <span className="absolute left-3 top-3 rounded-full bg-ink/70 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
           {typeLabel}
         </span>
+        {product.is_featured && (
+          <span className="absolute right-3 top-3 rounded-full bg-brand-500 px-3 py-1 text-xs font-semibold text-white">
+            ★ {featuredLabel(product)}
+          </span>
+        )}
       </div>
       <div className="p-5">
         <h3 className="truncate text-xl font-semibold text-strong transition-colors group-hover:text-accent-link">

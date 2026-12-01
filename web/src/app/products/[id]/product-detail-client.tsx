@@ -75,6 +75,8 @@ interface Product {
   slug?: string;
   average_rating?: number | null;
   review_count?: number;
+  is_featured?: boolean;
+  featured_label?: string;
 }
 
 const fmtDate = (s: string) =>
@@ -272,6 +274,11 @@ export default function ProductDetailClient({ product }: { product: Product }) {
               <span className="inline-block rounded-full bg-brand-500 px-3 py-1 text-xs font-medium uppercase tracking-wider text-white">
                 Event
               </span>
+              {product.is_featured && (
+                <span className="inline-block rounded-full bg-white px-3 py-1 text-xs font-semibold uppercase tracking-wider text-ink">
+                  ★ {product.featured_label?.trim() || "Featured"}
+                </span>
+              )}
               {product.event_date && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
                   <Calendar className="h-3.5 w-3.5" />
@@ -596,6 +603,11 @@ export default function ProductDetailClient({ product }: { product: Product }) {
 
           <div className="space-y-4">
             <div className="rounded-3xl border border-line bg-surface p-6">
+              {product.is_featured && (
+                <span className="mb-3 inline-block rounded-full bg-brand-500 px-3 py-1 text-xs font-semibold text-white">
+                  ★ {product.featured_label?.trim() || "Featured"}
+                </span>
+              )}
               <h1 className="mb-1 text-2xl font-semibold text-ink sm:text-3xl">{product.title}</h1>
               <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-body">
                 <span className="inline-flex items-center gap-1.5">

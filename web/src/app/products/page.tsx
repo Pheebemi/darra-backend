@@ -14,6 +14,7 @@ import {
 import { Search, ShoppingBag, X, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { RatingSummary } from "@/components/star-rating";
+import { featuredLabel } from "@/lib/featured";
 
 interface TicketTier {
   id: number;
@@ -32,6 +33,8 @@ interface Product {
   product_type: string;
   cover_image?: string;
   created_at: string;
+  is_featured?: boolean;
+  featured_label?: string;
   ticket_tiers?: TicketTier[];
   is_ticket_event?: boolean;
   seller_name: string;
@@ -261,7 +264,7 @@ function ProductsContent() {
                 <Link
                   key={product.id}
                   href={`/products/${product.slug || product.id}`}
-                  className="group overflow-hidden rounded-3xl border border-line bg-surface transition-shadow duration-300 hover:shadow-xl"
+                  className={`group overflow-hidden rounded-3xl border bg-surface transition-shadow duration-300 hover:shadow-xl ${product.is_featured ? "border-brand-500 ring-2 ring-brand-500" : "border-line"}`}
                 >
                   {/* Thumbnail */}
                   <div className="relative h-48 overflow-hidden bg-brand-soft">
@@ -280,6 +283,11 @@ function ProductsContent() {
                     <span className="absolute left-3 top-3 rounded-full bg-ink/70 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
                       {typeLabel}
                     </span>
+                    {product.is_featured && (
+                      <span className="absolute right-3 top-3 rounded-full bg-brand-500 px-3 py-1 text-xs font-semibold text-white">
+                        ★ {featuredLabel(product)}
+                      </span>
+                    )}
                     {price === null && (
                       <div className="absolute inset-0 flex items-center justify-center bg-ink/60">
                         <span className="rounded-full bg-white/15 px-4 py-1.5 text-sm font-medium text-white">Sold out</span>

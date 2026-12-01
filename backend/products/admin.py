@@ -62,10 +62,10 @@ class ProductAdminForm(forms.ModelForm):
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
     form = ProductAdminForm
-    list_display = ('title', 'owner', 'product_type', 'price', 'is_published', 'ticket_summary', 'created_at')
+    list_display = ('title', 'owner', 'product_type', 'price', 'is_featured', 'is_published', 'ticket_summary', 'created_at')
     search_fields = ('title', 'owner__email', 'product_type', 'ticket_category__name')
-    list_filter = ('is_published', 'product_type', 'ticket_category', 'created_at')
-    list_editable = ('is_published',)
+    list_filter = ('is_featured', 'is_published', 'product_type', 'ticket_category', 'created_at')
+    list_editable = ('is_featured', 'is_published')
     readonly_fields = ('ticket_details_table', 'current_tickets_summary')
     
     formfield_overrides = {
@@ -76,6 +76,10 @@ class ProductAdmin(admin.ModelAdmin):
         ('Basic Information', {
             'fields': ('title', 'description', 'description_html', 'product_type', 'owner', 'is_published'),
             'description': 'For events, the main price will be set to 0 automatically. Individual ticket prices are set below.'
+        }),
+        ('Promotion (staff only)', {
+            'fields': ('is_featured', 'featured_label'),
+            'description': 'Featured products are pinned first on every listing and promoted across the site (home spotlight, announcement bar, badges). Use for partner events.',
         }),
         ('Media', {
             'fields': ('file', 'cover_image')
