@@ -1,13 +1,106 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
+from django.http import HttpResponseRedirect
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
+from django.utils.html import format_html
+
+from .forms import IssueOfflineTicketsForm
 from .models import Payment, Purchase, UserLibrary, SellerCommission, PayoutRequest, SellerEarnings
+from .offline import OfflineIssueError, email_offline_tickets, issue_offline_tickets, void_offline_payment
 
 @admin.register(Payment)
 class PaymentAdmin(admin.ModelAdmin):
-    list_display = ['reference', 'user', 'amount', 'currency', 'status', 'created_at']
-    list_filter = ['status', 'currency', 'created_at']
-    search_fields = ['reference', 'user__email', 'paystack_transaction_id']
+    list_display = ['reference', 'user', 'amount', 'currency', 'status', 'payment_provider', 'offline_method', 'created_at']
+    list_filter = ['status', 'payment_provider', 'offline_method', 'currency', 'created_at']
+    search_fields = ['reference', 'user__email', 'paystack_transaction_id', 'offline_note']
     readonly_fields = ['reference', 'created_at', 'updated_at']
     ordering = ['-created_at']
+    change_list_template = 'admin/payments/payment/change_list.html'
+    actions = ['resend_offline_ticket_email', 'void_offline_tickets']
+
+    # ── Offline (staff-issued) tickets ─────────────────────────────────────
+    def get_urls(self):
+        custom = [
+            path('issue-offline/', self.admin_site.admin_view(self.issue_offline_view),
+                 name='payments_payment_issue_offline'),
+        ]
+        return custom + super().get_urls()
+
+    def issue_offline_view(self, request):
+        """A single simple form: pick the ticket, enter the buyer, press the button."""
+        if not self.has_add_permission(request):
+            raise PermissionDenied
+        only_event = request.GET.get('event')
+        only_event = int(only_event) if only_event and only_event.isdigit() else None
+
+        # After issuing, the same ticket type stays selected for the next buyer.
+        initial = {'ticket': request.GET['ticket']} if request.GET.get('ticket') else None
+        form = IssueOfflineTicketsForm(request.POST or None, only_product_id=only_event, initial=initial)
+        if request.method == 'POST' and form.is_valid():
+            product, tier = form.selected()
+            try:
+                result = issue_offline_tickets(
+                    product=product, tier=tier, quantity=form.cleaned_data['quantity'],
+                    buyer_name=form.cleaned_data['buyer_name'], buyer_email=form.cleaned_data['buyer_email'],
+                    method=form.cleaned_data['method'], amount=form.cleaned_data['amount_paid'],
+                    note=form.cleaned_data['note'], issued_by=request.user,
+                )
+            except OfflineIssueError as exc:
+                form.add_error(None, str(exc))
+            else:
+                self._report_issue(request, result, send_email=form.cleaned_data['send_email'])
+                url = reverse('admin:payments_payment_issue_offline')
+                return HttpResponseRedirect(f"{url}?event={product.pk}&ticket={product.pk}:{tier.pk}")
+
+        context = {**self.admin_site.each_context(request), 'title': 'Issue offline tickets',
+                   'form': form, 'opts': self.model._meta}
+        return TemplateResponse(request, 'admin/payments/payment/issue_offline.html', context)
+
+    def _report_issue(self, request, result, send_email):
+        payment, n = result.payment, len(result.tickets)
+        link = format_html('<a href="{}">{}</a>', reverse('admin:payments_payment_change', args=[payment.pk]), payment.reference)
+        what = f"{n} ticket{'s' if n != 1 else ''} for {result.purchase.product.title}"
+        if not send_email:
+            messages.success(request, format_html("Issued {} to {} (not emailed). Reference {}.", what, result.user.email, link))
+        elif email_offline_tickets(payment):
+            messages.success(request, format_html("Issued {} and emailed them to {}. Reference {}.", what, result.user.email, link))
+        else:
+            messages.warning(request, format_html(
+                "Issued {} to {}, but the email did NOT send. The tickets are saved: open {} and run "
+                "\"Resend ticket email\" to try again.", what, result.user.email, link))
+
+    @admin.action(description="Resend ticket email (offline tickets)")
+    def resend_offline_ticket_email(self, request, queryset):
+        sent = failed = skipped = 0
+        for payment in queryset:
+            if not payment.is_offline or payment.status != Payment.PaymentStatus.SUCCESS:
+                skipped += 1
+            elif email_offline_tickets(payment):
+                sent += 1
+            else:
+                failed += 1
+        if sent:
+            messages.success(request, f"Emailed the tickets for {sent} payment(s).")
+        if failed:
+            messages.error(request, f"{failed} email(s) failed to send. Try again in a minute.")
+        if skipped:
+            messages.warning(request, f"{skipped} selected payment(s) were skipped: only active offline payments can be emailed.")
+
+    @admin.action(description="Void offline tickets (stops them working, frees the seats)")
+    def void_offline_tickets(self, request, queryset):
+        payments = voided = skipped = 0
+        for payment in queryset:
+            count = void_offline_payment(payment)
+            if count:
+                payments += 1
+                voided += count
+            else:
+                skipped += 1
+        if payments:
+            messages.success(request, f"Voided {voided} ticket(s) across {payments} payment(s). They no longer scan, and the seats are back on sale.")
+        if skipped:
+            messages.warning(request, f"{skipped} selected payment(s) were skipped: only active offline payments can be voided.")
 
 @admin.register(Purchase)
 class PurchaseAdmin(admin.ModelAdmin):

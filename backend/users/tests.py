@@ -11,6 +11,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.utils.http import urlsafe_base64_encode
 from django.utils.encoding import force_bytes
+from rest_framework.test import APIClient
 
 from core.test_factories import make_user
 
@@ -223,3 +224,53 @@ class StoreRatingTests(TestCase):
         res = self.client_api.get('/api/auth/store/rated-store/')
         self.assertEqual(res.data['average_rating'], 5.0)
         self.assertEqual(res.data['review_count'], 1)
+
+
+class OfflineBuyerClaimTests(TestCase):
+    """
+    Staff issue tickets to an email that has no account yet; a placeholder
+    account is created. Signing up with that email must claim it — not be
+    refused with "already exists" — so the tickets end up in their library.
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.placeholder = User.objects.create_user(
+            email='amina@example.com', password=None, full_name='Amina Bello', user_type='buyer')
+
+    def register(self, **kw):
+        body = {'email': 'amina@example.com', 'password': 'Str0ng-Pass-42!', 'full_name': 'Amina Bello',
+                'user_type': 'buyer'}
+        body.update(kw)
+        return self.client.post('/api/auth/register/', body, format='json')
+
+    def test_signing_up_claims_the_placeholder_and_keeps_its_tickets(self):
+        res = self.register()
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(User.objects.filter(email__iexact='amina@example.com').count(), 1)
+        user = User.objects.get(email='amina@example.com')
+        self.assertEqual(user.pk, self.placeholder.pk)          # same account, so same library
+        self.assertTrue(user.has_usable_password())
+        self.assertFalse(user.is_verified)                       # still must verify the email
+        self.assertTrue(user.otp)
+
+    def test_the_claim_matches_the_email_ignoring_case(self):
+        res = self.register(email='Amina@Example.com')
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(User.objects.count(), 1)
+
+    def test_a_second_signup_after_claiming_is_refused_as_usual(self):
+        self.assertEqual(self.register().status_code, 201)
+        again = self.register(full_name='Someone Else')
+        self.assertEqual(again.status_code, 400)
+
+    def test_a_real_account_is_never_claimable(self):
+        User.objects.create_user(email='real@example.com', password='Str0ng-Pass-42!',
+                                 full_name='Real', is_verified=True)
+        res = self.register(email='real@example.com')
+        self.assertEqual(res.status_code, 400)
+        # Nor is an ordinary signup that simply has not verified yet.
+        User.objects.create_user(email='pending@example.com', password='Str0ng-Pass-42!', full_name='Pending')
+        res = self.register(email='pending@example.com')
+        self.assertEqual(res.status_code, 400)
