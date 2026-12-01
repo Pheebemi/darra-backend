@@ -11,20 +11,51 @@
 
 {% block content %}
 <div id="content-main">
-  <p style="max-width:640px;line-height:1.5">
+  <p style="max-width:680px;line-height:1.5">
     Use this for people who paid <strong>outside Darra</strong> (cash, bank transfer, POS) or who get a free ticket.
-    They get the same QR ticket as an online buyer, it works on the same scanner, and the seat is taken off sale.
+    They get the same QR ticket as an online buyer, it works on the same scanner, and the seats are taken off sale.
     It does <strong>not</strong> add to the seller's earnings or withdrawable balance.
+    A buyer can get <strong>several ticket types at once</strong>, in a single email.
   </p>
 
-  {% if not form.fields.ticket.choices|length > 1 %}
+  {% if not form.events %}
     <p class="errornote">No event has tickets on sale right now.</p>
   {% else %}
   <form method="post" id="issue-offline-form" novalidate>
     {% csrf_token %}
     {% if form.non_field_errors %}<p class="errornote">{{ form.non_field_errors }}</p>{% endif %}
     <fieldset class="module aligned">
-      {% for field in form %}
+      <div class="form-row{% if form.event.errors %} errors{% endif %}">
+        {{ form.event.errors }}
+        <div>
+          <label for="{{ form.event.id_for_label }}" class="required">{{ form.event.label }}:</label>
+          {{ form.event }}
+          <noscript><a href="?">(JavaScript is off: choose the event, then add <code>?event=ID</code> to the address)</a></noscript>
+        </div>
+      </div>
+
+      {% if form.event_chosen %}
+      <div class="form-row">
+        <div>
+          <label class="required">Tickets:</label>
+          <table style="display:inline-table;min-width:380px">
+            <thead><tr><th>Ticket type</th><th>Price</th><th>Left</th><th>How many</th></tr></thead>
+            <tbody>
+              {% for field in form.tier_fields %}
+              <tr>
+                <td><strong>{{ field.label }}</strong></td>
+                <td>&#8358;{{ field.field.tier.price|floatformat:"0g" }}</td>
+                <td>{{ field.field.tier.remaining_quantity }}</td>
+                <td>{{ field }} {{ field.errors }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <div class="help">Enter a number next to each ticket type this buyer is getting, for example 1 VIP and 2 Regular. Leave the rest at 0.</div>
+        </div>
+      </div>
+
+      {% for field in form.other_fields %}
       <div class="form-row{% if field.errors %} errors{% endif %}">
         {{ field.errors }}
         {% if field.name == 'send_email' %}
@@ -38,15 +69,23 @@
         {% endif %}
       </div>
       {% endfor %}
+      {% endif %}
     </fieldset>
+
+    {% if form.event_chosen %}
     <div class="submit-row">
       <input type="submit" value="Issue tickets" class="default" id="issue-offline-submit">
     </div>
+    {% endif %}
   </form>
   <script>
-    // Stop a double-click from submitting twice.
-    document.getElementById('issue-offline-form').addEventListener('submit', function () {
-      var b = document.getElementById('issue-offline-submit'); b.disabled = true; b.value = 'Issuing…';
+    var sel = document.getElementById('{{ form.event.id_for_label }}');
+    // Choosing an event reloads the page with that event's ticket types.
+    sel.addEventListener('change', function () { window.location = '?event=' + encodeURIComponent(sel.value); });
+    var f = document.getElementById('issue-offline-form');
+    f.addEventListener('submit', function () {
+      var b = document.getElementById('issue-offline-submit');
+      if (b) { b.disabled = true; b.value = 'Issuing…'; }   // stop a double-click from submitting twice
     });
   </script>
   {% endif %}

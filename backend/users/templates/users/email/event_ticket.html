@@ -27,7 +27,7 @@
             </tr>
             <tr>
                 <td style="padding:6px 0; color:#71717a;">Tickets</td>
-                <td style="padding:6px 0; text-align:right;">{{ quantity }}</td>
+                <td style="padding:6px 0; text-align:right;">{{ quantity }}{% if ticket_breakdown %} ({{ ticket_breakdown }}){% endif %}</td>
             </tr>
             <tr>
                 <td style="padding:6px 0; color:#71717a;">Amount</td>
