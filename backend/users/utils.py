@@ -135,9 +135,13 @@ def _ticket_breakdown(tickets):
     return ', '.join(f"{n} × {name}" for name, n in kinds.items())
 
 
-def send_event_ticket_email(user, product, tickets, claim_account=False):
+def send_event_ticket_email(user, product, tickets, claim_account=False, to_email=None, is_copy=False):
     """
     Send event ticket email to buyer.
+
+    `to_email` sends it to a different address than the buyer's, with `is_copy`
+    switching the wording to "a copy of tickets issued to <buyer>" (offline
+    tickets can be copied to the organiser, a friend, ...).
 
     `claim_account` is for offline-issued tickets, where the buyer has no Darra
     account yet: the email then tells them to sign up with this address to see
@@ -151,7 +155,9 @@ def send_event_ticket_email(user, product, tickets, claim_account=False):
         
         # Prepare context for the email template
         context = {
-            'customer_name': user.full_name or user.email,
+            'customer_name': 'there' if is_copy else (user.full_name or user.email),
+            'is_copy': is_copy,
+            'buyer_name': user.full_name or user.email,
             'event_title': product.title,
             'event_date': product.event_date.strftime('%B %d, %Y at %I:%M %p') if product.event_date else 'TBD',
             'tickets': tickets,
@@ -197,7 +203,7 @@ def send_event_ticket_email(user, product, tickets, claim_account=False):
             subject=f'Event Tickets - {product.title}',
             body=html_message,
             from_email=settings.DEFAULT_FROM_EMAIL,
-            to=[user.email],
+            to=[to_email or user.email],
         )
         email.content_subtype = "html"  # Main content is now text/html
         
@@ -207,7 +213,14 @@ def send_event_ticket_email(user, product, tickets, claim_account=False):
                 # Check if this is a fast ticket or old ticket
                 if hasattr(ticket, 'ticket_png') and ticket.ticket_png:
                     # Fast ticket - use PNG file
-                    qr_content = ticket.ticket_png.read()
+                    # Reopen so the read starts at the beginning: the same ticket
+                    # objects are emailed to several addresses, and a file read once
+                    # is at its end for the next message.
+                    ticket.ticket_png.open('rb')
+                    try:
+                        qr_content = ticket.ticket_png.read()
+                    finally:
+                        ticket.ticket_png.close()
                     qr_filename = f"ticket_{ticket.ticket_id}.png"
                     email.attach(qr_filename, qr_content, 'image/png')
                     print(f"✅ Attached fast ticket PNG: {qr_filename}")
@@ -239,7 +252,7 @@ def send_event_ticket_email(user, product, tickets, claim_account=False):
         # Send the email
         email.send(fail_silently=False)
         
-        print(f"Event ticket email sent to {user.email}")
+        print(f"Event ticket email sent to {to_email or user.email}")
         return True
         
     except Exception as e:

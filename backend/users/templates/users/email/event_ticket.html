@@ -47,7 +47,12 @@
             </p>
         </div>
 
-        {% if claim_account %}
+        {% if is_copy %}
+        <p style="margin:0 0 24px; font-size:15px; line-height:1.5; color:#52525b;">
+            You are receiving a copy of these tickets, which were issued to
+            <strong>{{ buyer_name }}</strong> ({{ buyer_email }}).
+        </p>
+        {% elif claim_account %}
         <p style="margin:0 0 24px; font-size:15px; line-height:1.5; color:#52525b;">
             Want your tickets in one place? Create a free Darra account with
             <strong>{{ buyer_email }}</strong> and they will be waiting in your library.

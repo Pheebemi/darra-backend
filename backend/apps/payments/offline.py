@@ -82,6 +82,17 @@ def _find_or_create_buyer(email, name):
     return user, True
 
 
+def _clean_copies(emails, buyer_email):
+    """The extra addresses, lower-cased, without repeats and without the buyer's own."""
+    seen, out = {buyer_email.strip().lower()}, []
+    for e in emails or ():
+        e = User.objects.normalize_email(str(e).strip()).lower()
+        if e and e not in seen:
+            seen.add(e)
+            out.append(e)
+    return out
+
+
 def _split_total(total, list_amounts, quantities):
     """
     Share one amount paid across ticket types in proportion to their list price
@@ -100,7 +111,7 @@ def _split_total(total, list_amounts, quantities):
 
 @transaction.atomic
 def issue_offline_tickets(*, product, lines, buyer_name, buyer_email, method,
-                          amount=None, note='', issued_by=None):
+                          amount=None, note='', issued_by=None, copy_emails=()):
     """
     Create tickets for `buyer_email`: `lines` is a list of (TicketTier, quantity),
     e.g. one VIP and two Regular, all issued as ONE payment so they go out in ONE
@@ -179,6 +190,7 @@ def issue_offline_tickets(*, product, lines, buyer_name, buyer_email, method,
         channel=method,
         offline_method=method,
         offline_note=note.strip()[:255],
+        offline_copies=', '.join(_clean_copies(copy_emails, buyer.email)),
         issued_by=issued_by,
         gateway_response=f"Issued offline by {getattr(issued_by, 'email', 'unknown')}",
     )
@@ -211,23 +223,42 @@ def issue_offline_tickets(*, product, lines, buyer_name, buyer_email, method,
     return OfflineIssueResult(payment=payment, purchases=purchases, tickets=tickets, user=buyer, user_created=created)
 
 
+@dataclass
+class EmailOutcome:
+    """Who the tickets reached and who they did not. Truthy only if nobody failed."""
+    sent: list
+    failed: list
+
+    def __bool__(self):
+        return bool(self.sent) and not self.failed
+
+
 def email_offline_tickets(payment):
     """
-    Email (or re-email) the QR tickets for an offline payment to the buyer.
-    Returns True if the email went out, False if it failed — the tickets exist
-    either way, so a failure is something to retry, not to redo.
+    Email (or re-email) the QR tickets for an offline payment: to the buyer, and
+    to each address that was added as a copy. Each address gets its own message,
+    so one bad address cannot stop the others and the failure names it. The
+    tickets exist either way, so a failure is something to retry, not to redo.
     """
     from apps.events.fast_models import FastEventTicket
+    from users.serializers import is_unclaimed_offline_account
     from users.utils import send_event_ticket_email
 
     tickets = list(
         FastEventTicket.objects.filter(purchase__payment=payment).select_related('purchase', 'event').order_by('id')
     )
     if not tickets:
-        return False
-    from users.serializers import is_unclaimed_offline_account
+        return EmailOutcome(sent=[], failed=[payment.user.email])
+    event = tickets[0].event
     claim = is_unclaimed_offline_account(payment.user)
-    return bool(send_event_ticket_email(payment.user, tickets[0].event, tickets, claim_account=claim))
+
+    outcome = EmailOutcome(sent=[], failed=[])
+    buyer_ok = send_event_ticket_email(payment.user, event, tickets, claim_account=claim)
+    (outcome.sent if buyer_ok else outcome.failed).append(payment.user.email)
+    for address in [e.strip() for e in payment.offline_copies.split(',') if e.strip()]:
+        ok = send_event_ticket_email(payment.user, event, tickets, to_email=address, is_copy=True)
+        (outcome.sent if ok else outcome.failed).append(address)
+    return outcome
 
 
 @transaction.atomic
