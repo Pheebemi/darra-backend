@@ -1,6 +1,10 @@
 from decimal import Decimal
 
+import re
+
 from django import forms
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 
 from products.models import Product
 from .models import Payment
@@ -17,6 +21,9 @@ def sellable_tiers(event):
     return [t for t in event.ticket_tiers.all() if t.is_active and t.remaining_quantity > 0]
 
 
+MAX_RECIPIENTS = 5
+
+
 class IssueOfflineTicketsForm(forms.Form):
     """
     Pick the event, then say how many of each ticket type: e.g. 1 VIP and
@@ -25,9 +32,11 @@ class IssueOfflineTicketsForm(forms.Form):
     """
     event = forms.ChoiceField(label="Event")
     buyer_name = forms.CharField(label="Buyer's name", max_length=255)
-    buyer_email = forms.EmailField(
-        label="Buyer's email",
-        help_text="All the tickets are emailed here, in one email. If this person has no email, use the organiser's.",
+    buyer_email = forms.CharField(
+        label="Buyer's email", max_length=500,
+        help_text="The tickets are emailed here, in one email. To send a copy to other people too, add more "
+                  "addresses separated by commas — the first is the buyer, the rest just get a copy. "
+                  "If the buyer has no email, use the organiser's.",
     )
     method = forms.ChoiceField(label="How was it paid?", choices=Payment.OfflineMethod.choices, initial='transfer')
     amount_paid = forms.DecimalField(
@@ -40,9 +49,28 @@ class IssueOfflineTicketsForm(forms.Form):
     )
     send_email = forms.BooleanField(label="Email the tickets to the buyer now", required=False, initial=True)
 
+    def clean_buyer_email(self):
+        parts = [p for p in re.split(r'[,;\s]+', self.cleaned_data['buyer_email'].strip()) if p]
+        if not parts:
+            raise ValidationError("Enter the buyer's email.")
+        emails, seen = [], set()
+        for p in parts:
+            try:
+                validate_email(p)
+            except ValidationError:
+                raise ValidationError(f"\"{p}\" is not a valid email address.")
+            if p.lower() not in seen:
+                seen.add(p.lower())
+                emails.append(p)
+        if len(emails) > MAX_RECIPIENTS:
+            raise ValidationError(f"At most {MAX_RECIPIENTS} email addresses (the buyer plus {MAX_RECIPIENTS - 1} copies).")
+        self.copy_emails = emails[1:]
+        return emails[0]
+
     # Field order on the page: event, then the ticket quantities, then the rest.
     def __init__(self, *args, event_id=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.copy_emails = []
         self.events = sellable_events()
         self.fields['event'].choices = [('', '— choose an event —')] + [(str(e.pk), e.title) for e in self.events]
         # With only one event on sale there is nothing to choose.

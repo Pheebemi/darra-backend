@@ -37,6 +37,9 @@ class Payment(models.Model):
     # money was collected, and a free-text reference such as a transfer ref.
     offline_method = models.CharField(max_length=20, choices=OfflineMethod.choices, blank=True, default='')
     offline_note = models.CharField(max_length=255, blank=True, default='')
+    # Other addresses that got a copy of the tickets (comma-separated). The buyer
+    # is `user`; these have no account and just receive the email.
+    offline_copies = models.CharField(max_length=500, blank=True, default='')
     issued_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='offline_issued_payments',

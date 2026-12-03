@@ -165,8 +165,8 @@ class OfflineTicketAdmin(admin.ModelAdmin):
     list_select_related = ['user', 'issued_by']
     ordering = ['-created_at']
     actions = ['resend_ticket_email', 'void_tickets']
-    fields = ['reference', 'status', 'buyer', 'event_name', 'ticket_type', 'ticket_count', 'amount_paid',
-              'offline_method', 'offline_note', 'issued_by', 'created_at']
+    fields = ['reference', 'status', 'buyer', 'offline_copies', 'event_name', 'ticket_type', 'ticket_count',
+              'amount_paid', 'offline_method', 'offline_note', 'issued_by', 'created_at']
     readonly_fields = fields
 
     # Tickets are issued through the form and cancelled through "Void", never
@@ -239,7 +239,7 @@ class OfflineTicketAdmin(admin.ModelAdmin):
                     product=form.event, lines=form.lines(),
                     buyer_name=form.cleaned_data['buyer_name'], buyer_email=form.cleaned_data['buyer_email'],
                     method=form.cleaned_data['method'], amount=form.cleaned_data['amount_paid'],
-                    note=form.cleaned_data['note'], issued_by=request.user,
+                    note=form.cleaned_data['note'], issued_by=request.user, copy_emails=form.copy_emails,
                 )
             except OfflineIssueError as exc:
                 form.add_error(None, str(exc))
@@ -258,30 +258,34 @@ class OfflineTicketAdmin(admin.ModelAdmin):
         what = f"{n} ticket{'s' if n != 1 else ''} ({result.summary}) for {result.product.title}"
         if not send_email:
             messages.success(request, format_html("Issued {} to {} (not emailed). Reference {}.", what, result.user.email, link))
-        elif email_offline_tickets(payment):
-            messages.success(request, format_html("Issued {} and emailed them to {}. Reference {}.", what, result.user.email, link))
+            return
+        outcome = email_offline_tickets(payment)
+        if outcome:
+            messages.success(request, format_html("Issued {} and emailed them to {}. Reference {}.", what, ', '.join(outcome.sent), link))
         else:
+            sent = f" It did reach {', '.join(outcome.sent)}." if outcome.sent else ""
             messages.warning(request, format_html(
-                "Issued {} to {}, but the email did NOT send. The tickets are saved: tick {} in the list and run "
-                "\"Resend ticket email\" to try again.", what, result.user.email, link))
+                "Issued {} to {}, but the email did NOT send to {}.{} The tickets are saved: tick {} in the list and run "
+                "\"Resend ticket email\" to try again.", what, result.user.email, ', '.join(outcome.failed), sent, link))
 
     # ── actions ────────────────────────────────────────────────────────────
     @admin.action(description="Resend ticket email")
     def resend_ticket_email(self, request, queryset):
         if not self.can_issue(request):
             raise PermissionDenied
-        sent = failed = skipped = 0
+        sales = skipped = 0
+        failed = []
         for payment in queryset:
             if payment.status != Payment.PaymentStatus.SUCCESS:
                 skipped += 1
-            elif email_offline_tickets(payment):
-                sent += 1
-            else:
-                failed += 1
-        if sent:
-            messages.success(request, f"Emailed the tickets for {sent} sale(s).")
+                continue
+            outcome = email_offline_tickets(payment)
+            sales += 1 if outcome.sent else 0
+            failed += outcome.failed
+        if sales:
+            messages.success(request, f"Emailed the tickets for {sales} sale(s).")
         if failed:
-            messages.error(request, f"{failed} email(s) failed to send. Try again in a minute.")
+            messages.error(request, f"The email failed for: {', '.join(failed)}. Try again in a minute.")
         if skipped:
             messages.warning(request, f"{skipped} selected sale(s) were skipped: voided tickets can't be emailed.")
 

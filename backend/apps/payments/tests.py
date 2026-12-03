@@ -316,6 +316,19 @@ from products.models import TicketTier
 _MEDIA = tempfile.mkdtemp(prefix='darra-test-media-')
 
 
+from django.core.mail.backends.locmem import EmailBackend as _LocmemBackend
+
+
+class FailForBadAddress(_LocmemBackend):
+    """Delivers everything except mail addressed to bad@example.com."""
+
+    def send_messages(self, messages):
+        if any('bad@example.com' in m.recipients() for m in messages):
+            raise ConnectionError('mailbox does not exist')
+        return super().send_messages(messages)
+
+
+
 def tearDownModule():
     shutil.rmtree(_MEDIA, ignore_errors=True)
 
@@ -588,6 +601,69 @@ class OfflineEmailTests(OfflineTicketBase):
         self.assertEqual(len(mail.outbox), 1)
 
 
+class OfflineCopyEmailTests(OfflineTicketBase):
+    """The buyer plus other addresses (organiser, a friend) that just get a copy."""
+
+    def attachments(self, msg):
+        return [a for a in msg.attachments if a[1].startswith(b'\x89PNG')]
+
+    def test_every_address_gets_the_tickets_and_copies_are_worded_as_copies(self):
+        r = self.issue(quantity=2, copy_emails=['organiser@example.com', 'friend@example.com'])
+        outcome = offline.email_offline_tickets(r.payment)
+
+        self.assertTrue(outcome)
+        self.assertEqual(sorted(outcome.sent), ['amina@example.com', 'friend@example.com', 'organiser@example.com'])
+        self.assertEqual(len(mail.outbox), 3)
+        by_to = {m.to[0]: m for m in mail.outbox}
+        # Same two QR tickets in every inbox.
+        for m in by_to.values():
+            self.assertEqual(len(self.attachments(m)), 2)
+        # The buyer is invited to claim the account; copies are told whose tickets these are.
+        self.assertIn('Create my account', by_to['amina@example.com'].body)
+        copy = by_to['organiser@example.com'].body
+        self.assertIn('copy of these tickets', copy)
+        self.assertIn('Amina Bello', copy)
+        self.assertIn('Hi there', copy)
+        self.assertNotIn('Create my account', copy)
+        self.assertNotIn('Go to my library', copy)
+
+    def test_copies_are_cleaned_and_never_include_the_buyer_twice(self):
+        r = self.issue(copy_emails=[' Organiser@Example.com ', 'AMINA@example.com', 'organiser@example.com', ''])
+        self.assertEqual(r.payment.offline_copies, 'organiser@example.com')
+        offline.email_offline_tickets(r.payment)
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_copies_create_no_accounts(self):
+        before = User.objects.count()
+        self.issue(copy_emails=['organiser@example.com'])
+        # Only the buyer's placeholder account (plus none for the copy).
+        self.assertEqual(User.objects.count(), before + 1)
+        self.assertFalse(User.objects.filter(email='organiser@example.com').exists())
+
+    def test_one_bad_address_does_not_stop_the_others_and_is_named(self):
+        r = self.issue(copy_emails=['bad@example.com', 'organiser@example.com'])
+        with override_settings(EMAIL_BACKEND='apps.payments.tests.FailForBadAddress'):
+            outcome = offline.email_offline_tickets(r.payment)
+        self.assertFalse(outcome)
+        self.assertEqual(outcome.failed, ['bad@example.com'])
+        self.assertEqual(sorted(outcome.sent), ['amina@example.com', 'organiser@example.com'])
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['amina@example.com', 'organiser@example.com'])
+
+    def test_resend_reaches_the_copies_too(self):
+        r = self.issue(copy_emails=['organiser@example.com'])
+        offline.email_offline_tickets(r.payment)
+        mail.outbox.clear()
+        offline.email_offline_tickets(r.payment)
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['amina@example.com', 'organiser@example.com'])
+
+    def test_a_sale_with_no_copies_behaves_as_before(self):
+        r = self.issue()
+        outcome = offline.email_offline_tickets(r.payment)
+        self.assertTrue(outcome)
+        self.assertEqual(outcome.sent, ['amina@example.com'])
+        self.assertEqual(r.payment.offline_copies, '')
+
+
 class OfflineVoidAndGateTests(OfflineTicketBase):
     def setUp(self):
         super().setUp()
@@ -813,6 +889,41 @@ class OfflineAdminTests(OfflineTicketBase):
         clerk.user_permissions.add(Permission.objects.get(codename='issue_offlineticket'))
         c2 = Client(); c2.force_login(User.objects.get(pk=clerk.pk))
         self.assertEqual(c2.get(self.url).status_code, 200)
+
+    def test_several_emails_in_the_box_send_to_each_and_say_so(self):
+        res = self.client.post(self.url, self.form(buyer_email='amina@example.com, organiser@example.com'), follow=True)
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['amina@example.com', 'organiser@example.com'])
+        self.assertContains(res, 'emailed them to amina@example.com, organiser@example.com')
+        payment = Payment.objects.get(payment_provider='offline')
+        self.assertEqual(payment.user.email, 'amina@example.com')          # first is the buyer
+        self.assertEqual(payment.offline_copies, 'organiser@example.com')
+        detail = self.client.get(reverse('admin:events_offlineticket_change', args=[payment.pk]))
+        self.assertContains(detail, 'organiser@example.com')
+
+    def test_other_separators_and_repeats_are_fine(self):
+        res = self.client.post(self.url, self.form(buyer_email='amina@example.com;\n organiser@example.com  ORGANISER@example.com'), follow=True)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertContains(res, 'Issued 2 tickets')
+
+    def test_a_bad_address_in_the_list_is_named_and_nothing_is_issued(self):
+        res = self.client.post(self.url, self.form(buyer_email='amina@example.com, not-an-email'))
+        self.assertContains(res, '&quot;not-an-email&quot; is not a valid email address')
+        self.assertEqual(Payment.objects.filter(payment_provider='offline').count(), 0)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_too_many_addresses_are_refused(self):
+        many = ', '.join(f'p{i}@example.com' for i in range(6))
+        res = self.client.post(self.url, self.form(buyer_email=many))
+        self.assertContains(res, 'At most 5 email addresses')
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+
+    def test_a_failure_for_one_address_is_named_and_says_who_did_get_it(self):
+        with override_settings(EMAIL_BACKEND='apps.payments.tests.FailForBadAddress'):
+            res = self.client.post(self.url, self.form(buyer_email='amina@example.com, bad@example.com'), follow=True)
+        self.assertEqual(FastEventTicket.objects.count(), 2)               # tickets exist regardless
+        self.assertContains(res, 'email did NOT send to bad@example.com')
+        self.assertContains(res, 'It did reach amina@example.com')
+        self.assertContains(res, 'Resend ticket email')
 
     def test_the_resend_action_emails_again(self):
         r = self.issue()
