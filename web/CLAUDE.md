@@ -1,200 +1,85 @@
-# Darra Frontend — Design System & UI Guide
+# Darra Frontend — How the UI Works
 
 ## What Darra Is
 
-Darra is a **digital products marketplace**. Sellers list digital goods (eBooks, templates, courses, software, music, art, design assets). Buyers browse, purchase, and download them instantly. The purchase receipt is a QR-coded "ticket" used for access/download verification.
+Darra (darra.com.ng) is a Nigerian marketplace. Sellers list **digital products**
+(eBooks, templates, courses, software, music, art) and **event tickets**. Buyers
+pay in naira and get instant access: files land in **My Library**, and tickets are
+QR codes, emailed and kept in the library, scanned at the gate with the seller's
+**Verify QR** page.
 
-**Never use "event" or "ticket" language in UI copy.** Always say "product", "library", "purchase".
+"Event" and "ticket" are real features — use those words where they apply (event
+pages, ticket tiers, "Get Tickets", the scanner). For downloadable goods say
+"product", "library" and "purchase".
 
----
+## Stack
 
-## Design System — Google Material Design 3
+- Next.js 16 (App Router), React 19, Tailwind CSS v4, shadcn/ui (`src/components/ui`),
+  lucide-react icons, sonner toasts.
+- Font: **Plus Jakarta Sans** (`--font-sans`); Geist Mono for code.
+- Backend: Django REST API. Browser code calls the Next route handlers in
+  `src/app/api/*`, which proxy to Django; server components fetch Django directly
+  (`NEXT_PUBLIC_API_BASE_URL`).
+- Light and dark themes (`theme-provider.tsx`, `theme-toggle.tsx`); dark mode is the
+  `.dark` class.
 
-### Primary Color
-```
-#3800ff  —  Darra Indigo
-```
+## Colour — use the tokens, not hex
 
-### Color Tokens (globals.css)
+Tokens live in `src/app/globals.css` and flip automatically in dark mode, so a
+component written with them works in both themes. Avoid raw colours like
+`bg-white`, `text-gray-500` or `#5465FF` in components.
 
-| Token | Light | Dark | Usage |
-|-------|-------|------|-------|
-| `--md-primary` | `#3800ff` | `#beb2ff` | Buttons, links, active states |
-| `--md-on-primary` | `#ffffff` | `#1b00a6` | Text on filled primary |
-| `--md-primary-container` | `#e8deff` | `#2800c4` | Tonal button bg, chip bg |
-| `--md-on-primary-container` | `#12005e` | `#e8deff` | Text in primary container |
-| `--md-secondary` | `#5e5a7d` | `#c9c3ea` | Secondary actions |
-| `--md-surface` | `#fefbff` | `#1b1b1f` | Page background |
-| `--md-surface-variant` | `#e5deff` | `#46464f` | Card, input backgrounds |
-| `--md-on-surface` | `#1b1b1f` | `#e6e1e5` | Body text |
-| `--md-on-surface-variant` | `#49454f` | `#cac4d0` | Secondary text, labels |
-| `--md-outline` | `#79747e` | `#938f99` | Input borders, dividers |
-| `--md-error` | `#b3261e` | `#f2b8b5` | Error states |
-| `--md-on-error` | `#ffffff` | `#601410` | Text on error |
+| Utility | Use for |
+|---|---|
+| `bg-page` | Page background |
+| `bg-surface`, `bg-surface-2` | Cards, panels, raised surfaces |
+| `bg-inset` | Filled wells, disabled/ended states |
+| `border-line`, `border-line-strong` | Borders, dividers, inputs |
+| `text-ink`, `text-ink-soft` | Headings |
+| `text-strong`, `text-body`, `text-subtle`, `text-faint` | Body text, descending emphasis |
+| `text-accent-link` | Brand-coloured text and icons |
+| `bg-brand-soft`, `bg-brand-softer` | Subtle brand-tinted backgrounds |
+| `bg-brand-500` (hover `bg-brand-600`) | Primary buttons and badges — Darra blue **#5465FF** |
+| `text-ok` / `bg-ok-soft`, `text-warn` / `bg-warn-soft`, `text-err` / `bg-err-soft` | Status |
+| `bg-ink-dark` | Sections that are dark in **both** themes (spotlight card, footer) |
 
-### Typography Scale (Inter font)
+Watch out: `text-ink` turns near-white in dark mode. On something that stays
+white in both themes (e.g. a white button on `bg-ink-dark`), use `text-ink-dark`,
+or the text disappears in dark mode.
 
-| Role | Size | Weight | Line Height | Usage |
-|------|------|--------|-------------|-------|
-| Display Large | 57px / 3.5rem | 400 | 64px | Hero headline |
-| Display Medium | 45px / 2.8rem | 400 | 52px | Section hero |
-| Headline Large | 32px / 2rem | 400 | 40px | Page titles |
-| Headline Medium | 28px / 1.75rem | 400 | 36px | Section titles |
-| Title Large | 22px / 1.375rem | 500 | 28px | Card titles |
-| Title Medium | 16px / 1rem | 500 | 24px | Sub-titles |
-| Body Large | 16px / 1rem | 400 | 24px | Body text |
-| Body Medium | 14px / 0.875rem | 400 | 20px | Secondary body |
-| Label Large | 14px / 0.875rem | 500 | 20px | Button labels |
-| Label Medium | 12px / 0.75rem | 500 | 16px | Chip labels, captions |
+## Shape and type
 
-### Spacing & Shape
+- Cards and panels: `rounded-3xl border border-line bg-surface`.
+- Buttons and pills: `rounded-full`.
+- Section labels: `text-sm font-semibold uppercase tracking-widest text-accent-link`.
+- Headings: `font-semibold text-ink`. Numbers that change (prices, counters):
+  `tabular-nums`.
+- No blue-to-purple gradients; use flat brand fills.
 
-- **Border radius — small:** `rounded` (4px) — chips, badges  
-- **Border radius — medium:** `rounded-xl` (12px) — cards, inputs, buttons  
-- **Border radius — large:** `rounded-2xl` (16px) — modals, drawers  
-- **Border radius — full:** `rounded-full` — avatar, FAB  
-- **Elevation 1 (card):** `shadow-sm` + subtle border  
-- **Elevation 2 (raised card):** `shadow-md`  
-- **Elevation 3 (modal):** `shadow-xl`  
+## Routes
 
----
+- `/` home (featured partner spotlight, hero, product grid)
+- `/products`, `/products/[id]` browse and detail (events show tiers, map, countdown)
+- `/stores`, `/store/[brand_slug]` seller stores
+- `/cart`, `/payment/callback` checkout and payment confirmation
+- `/dashboard/buyer/library` My Library; `/dashboard/seller/*` seller tools
+  (inventory, create-event, orders, discounts, earnings, store, verify-tickets)
+- `/tickets` and `/account/tickets` are legacy paths that redirect to
+  `/products` and `/dashboard/buyer/library`.
 
-## Component Patterns
+## Useful shared pieces
 
-### Buttons
-
-```tsx
-// Filled (primary action)
-<button className="bg-[#3800ff] text-white rounded-xl px-6 py-3 font-medium hover:bg-[#2d00d4] transition-colors">
-
-// Outlined (secondary action)  
-<button className="border border-[#3800ff] text-[#3800ff] rounded-xl px-6 py-3 font-medium hover:bg-[#e8deff] transition-colors">
-
-// Text (tertiary action)
-<button className="text-[#3800ff] rounded-xl px-4 py-2 font-medium hover:bg-[#e8deff] transition-colors">
-
-// Tonal (alternative filled)
-<button className="bg-[#e8deff] text-[#12005e] rounded-xl px-6 py-3 font-medium hover:bg-[#d4c9ff] transition-colors">
-```
-
-### Text Fields (MD3 Outlined)
-
-- Border: `border border-[--md-outline] rounded-xl`
-- On focus: `border-[#3800ff] ring-1 ring-[#3800ff]`
-- Label: static `<Label>` above field (not floating, for simplicity)
-- Height: `py-3 px-4` (48px effective)
-
-### Cards (MD3 Elevated)
-
-```tsx
-<div className="bg-white rounded-xl shadow-sm border border-[--md-surface-variant] p-4">
-```
-
-### Chips (Filter / Category)
-
-```tsx
-// Unselected
-<button className="rounded border border-[--md-outline] px-4 py-1.5 text-sm font-medium text-[--md-on-surface-variant] hover:bg-[--md-surface-variant]">
-
-// Selected  
-<button className="rounded border border-[#3800ff] bg-[#e8deff] px-4 py-1.5 text-sm font-medium text-[#12005e]">
-```
-
----
-
-## Pages — Design Specs
-
-### `/` Landing Page
-- **Hero:** White/light surface, large headline, subhead, two CTA buttons + search
-- **Headline:** "Your marketplace for digital products"
-- **Subhead:** "Discover, buy, and sell eBooks, templates, courses & more"
-- **Primary CTA:** Filled — "Browse Products" → `/tickets`
-- **Secondary CTA:** Outlined — "Start Selling" → `/register`
-- **Categories row:** Scrollable chips — All, eBooks, Templates, Courses, Software, Music, Art
-- **Featured Products grid:** MD3 elevated cards with cover image, title, price, "View" button
-- **Feature highlights section:** 4 cards — Secure Payments, Instant Download, QR Access, Seller Tools
-
-### `/login` Sign In
-- **Layout:** Two-column split (desktop) / single column (mobile)
-- **Left panel:** `bg-[#3800ff]` — white Darra logo, tagline "The marketplace for creators and learners"
-- **Right panel:** White surface, form
-- **Fields:** Email, Password (with show/hide toggle)
-- **Actions:** Filled "Sign in" button, Text "Forgot password?" link
-- **Footer:** "Don't have an account? Create one" → `/register`
-
-### `/register` Sign Up
-- **Layout:** Same split as login
-- **Left panel:** Same brand panel
-- **Right panel:** Form with role selector
-- **Role selector:** Two-button segmented control — "Buyer" (ShoppingBag icon) / "Seller" (Store icon)
-- **Fields:** Full Name, Email, Password, Confirm Password
-- **Seller extra fields:** Brand Name (required), Brand URL (optional) — shown when Seller selected
-- **Actions:** Filled "Create account" button
-- **Footer:** "Already have an account? Sign in" → `/login`
-
-### `/verify-otp` OTP Verification
-- Centered card on white surface
-- 6-digit OTP input boxes (MD3 outlined style)
-- Auto-advance between boxes
-- "Resend code" text button
-
-### `/tickets` Products Browse
-- **Page title:** "Browse Products" (not "Browse Tickets")
-- MD3 search bar
-- Category filter chips below search
-- Responsive product grid (1→2→3 cols)
-- Card: cover image, title, seller name, price badge, "Add to Cart" button
-
-### `/tickets/[id]` Product Detail
-- Cover image header
-- Title, seller, description
-- Price + "Add to Cart" filled button
-- "Digital product" — instant access after purchase copy
-
-### `/cart` Cart
-- MD3 list-style cart items
-- Quantity stepper (− qty +)
-- Order summary card
-- "Pay now" filled button (`#3800ff`)
-
-### `/account/tickets` My Library
-- **Page title:** "My Library"  
-- Purchased products as cards
-- "Download" / "Access" button on each
-- QR code viewer for access verification
-
-### `/dashboard/seller/*` Seller Dashboard
-- MD3 Navigation Rail (desktop sidebar replacement)
-- Surface-colored backgrounds
-- Stat summary cards (MD3 elevated)
-- Replace "event"/"ticket" language with "product"/"order"
-
-### `/dashboard/buyer/*` Buyer Dashboard
-- Same navigation style
-- "My Library" link (not "My Tickets")
-
----
-
-## Header & Footer
-
-### Header (`site-header.tsx`)
-- Logo: Small `#3800ff` square with "D" or simple mark + "Darra" wordmark
-- Nav link: "Browse" → `/tickets` (not "Browse Tickets")
-- Auth: cart icon, "Dashboard", "My Library" (not "My Tickets")
-- Sign in button: filled `#3800ff`
-
-### Footer (`site-footer.tsx`)
-- Tagline: "Your trusted marketplace for digital products and creative assets."
-- Platform links: Browse Products, Sell on Darra, My Account, Support
-- Replace all ticket/event references with product/digital language
-
----
+- `src/lib/featured.ts` — the staff-featured product (partner event) used by
+  `featured-bar.tsx` (announcement strip) and `featured-spotlight.tsx` (home card).
+- `src/lib/countdown.ts` — `useEventPhase(start, end)` for live event countdowns
+  (upcoming / happening now / ended), ticking each second.
+- `safe-image.tsx` for remote images; `themed-toaster.tsx` for toasts.
 
 ## Rules
 
-1. **No blue-to-purple gradients** — use flat `#3800ff` fills instead
-2. **No "ticket", "event", "venue" copy** in user-facing text
-3. **Primary color is always `#3800ff`** — never `blue-600` or `indigo-600`
-4. **All logic, hooks, API calls stay unchanged** — UI only
-5. **Keep all existing imports** from `@/lib/auth/auth-context`, `@/lib/cart/cart-context`, etc.
-6. **Forms use the same state, validation, and submit handlers** — only className changes
+1. Use the colour tokens above so every screen works in light and dark mode.
+2. Anything that depends on the current time or the browser (theme, countdowns)
+   renders a stable placeholder until mounted, so server and client markup match.
+3. Keep existing hooks and contexts (`@/lib/auth/auth-context`,
+   `@/lib/cart/cart-context`) as the source of auth and cart state.
+4. Run `npx tsc --noEmit` before pushing; CI runs the same type-check.
