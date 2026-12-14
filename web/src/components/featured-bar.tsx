@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, Star } from "lucide-react";
 import { featuredLabel, useFeaturedProduct } from "@/lib/featured";
+import { shortCountdown, useEventPhase } from "@/lib/countdown";
 
 /**
  * Slim announcement strip above the header on every public page, promoting the
@@ -12,6 +13,7 @@ import { featuredLabel, useFeaturedProduct } from "@/lib/featured";
 export function FeaturedBar() {
   const product = useFeaturedProduct();
   const pathname = usePathname();
+  const phase = useEventPhase(product?.event_date, product?.event_end_date);
   if (!product) return null;
 
   const href = `/products/${product.slug || product.id}`;
@@ -26,6 +28,12 @@ export function FeaturedBar() {
       <span className="truncate">
         <span className="font-semibold">{featuredLabel(product)}:</span> {product.title}
       </span>
+      {phase?.kind === "upcoming" && (
+        <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 font-semibold tabular-nums" aria-label="Time until it starts">
+          {shortCountdown(phase)}
+        </span>
+      )}
+      {phase?.kind === "live" && <span className="shrink-0 font-semibold">Happening now</span>}
       <span className="hidden shrink-0 items-center gap-1 font-semibold sm:inline-flex">
         {product.is_ticket_event ? "Get your ticket" : "View"}
         <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
