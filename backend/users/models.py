@@ -49,6 +49,9 @@ class User(AbstractUser):
     open_time = models.CharField(max_length=10, blank=True, null=True, default='09:00')
     close_time = models.CharField(max_length=10, blank=True, null=True, default='18:00')
     store_active = models.BooleanField(default=True)
+    # Set when the "add your first product" reminder email is sent to a seller, so
+    # running the reminder command again never emails the same store twice.
+    product_reminder_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     objects = CustomUserManager()
