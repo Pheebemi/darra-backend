@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight, Calendar, MapPin, Star } from "lucide-react";
 import { SafeImage } from "@/components/safe-image";
 import { featuredLabel, minTicketPrice, useFeaturedProduct } from "@/lib/featured";
+import { pad2, useEventPhase } from "@/lib/countdown";
 
 const fmtDate = (s?: string) =>
   s ? new Date(s).toLocaleDateString("en-NG", { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : null;
@@ -10,6 +11,7 @@ const fmtDate = (s?: string) =>
 /** Large promo card at the top of the home page for the staff-featured product. */
 export function FeaturedSpotlight() {
   const product = useFeaturedProduct();
+  const phase = useEventPhase(product?.event_date, product?.event_end_date);
   if (!product) return null;
 
   const price = minTicketPrice(product);
@@ -50,6 +52,21 @@ export function FeaturedSpotlight() {
               </span>
             )}
           </div>
+          {phase?.kind === "upcoming" && (
+            <div role="timer" aria-label="Time until it starts" className="flex items-end gap-2">
+              {([["days", phase.days], ["hrs", phase.hours], ["min", phase.minutes], ["sec", phase.seconds]] as const).map(([label, v]) => (
+                <span key={label} className="flex min-w-14 flex-col items-center rounded-xl bg-white/10 px-2 py-2">
+                  <span className="text-2xl font-bold tabular-nums leading-none sm:text-3xl">{pad2(v)}</span>
+                  <span className="mt-1 text-[10px] font-semibold uppercase tracking-widest text-brand-100">{label}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {phase?.kind === "live" && (
+            <span className="inline-flex w-fit items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-sm font-semibold">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#00B42A]" /> Happening now
+            </span>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-4">
             <span className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 font-semibold text-ink-dark transition-colors group-hover:bg-brand-100">
               {product.is_ticket_event ? "Get your ticket" : "View"} <ArrowRight className="h-4 w-4" />

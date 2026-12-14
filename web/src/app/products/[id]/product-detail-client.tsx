@@ -34,6 +34,7 @@ import { useAuth } from "@/lib/auth/auth-context";
 import { useCart } from "@/lib/cart/cart-context";
 import { getImageUrl } from "@/lib/utils";
 import { ProductReviews } from "@/components/product-reviews";
+import { pad2, useEventPhase } from "@/lib/countdown";
 import { RatingSummary } from "@/components/star-rating";
 
 interface TicketTier {
@@ -88,43 +89,61 @@ const fmtTime = (s: string) =>
 const fmtDatePill = (s: string) =>
   new Date(s).toLocaleDateString("en-NG", { weekday: "short", month: "short", day: "numeric" });
 
-// Live countdown to the event. Renders nothing until mounted to avoid an
-// SSR/hydration mismatch, then updates every minute.
+// Big live countdown under the event cover, ticking every second. Before the
+// page mounts it shows "--" placeholders, so the server and first client render
+// match and the layout does not jump when the real numbers arrive.
 function EventCountdown({ start, end }: { start: string; end?: string }) {
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => {
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(t);
-  }, []);
-  if (now === null) return null;
+  const phase = useEventPhase(start, end);
 
-  const startMs = new Date(start).getTime();
-  const endMs = end ? new Date(end).getTime() : startMs;
-
-  if (now >= startMs && now <= endMs) {
+  if (phase?.kind === "live") {
     return (
-      <div className="flex items-center justify-center gap-2 bg-[#00B42A]/10 py-3 text-sm font-semibold text-ok">
-        <span className="h-2 w-2 animate-pulse rounded-full bg-[#00B42A]" /> Happening now
+      <div className="flex items-center justify-center gap-2 bg-[#00B42A]/10 py-4 text-base font-semibold text-ok">
+        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#00B42A]" /> Happening now
       </div>
     );
   }
-  if (now > endMs) {
+  if (phase?.kind === "ended") {
     return (
       <div className="flex items-center justify-center gap-2 bg-inset py-3 text-sm font-medium text-subtle">
         This event has ended
       </div>
     );
   }
-  const diff = startMs - now;
-  const d = Math.floor(diff / 86_400_000);
-  const h = Math.floor((diff % 86_400_000) / 3_600_000);
-  const m = Math.floor((diff % 3_600_000) / 60_000);
-  const parts = d > 0 ? [`${d}d`, `${h}h`] : h > 0 ? [`${h}h`, `${m}m`] : [`${m}m`];
+
+  const up = phase?.kind === "upcoming" ? phase : null;
+  const units: [string, string][] = [
+    ["Days", up ? pad2(up.days) : "--"],
+    ["Hours", up ? pad2(up.hours) : "--"],
+    ["Mins", up ? pad2(up.minutes) : "--"],
+    ["Secs", up ? pad2(up.seconds) : "--"],
+  ];
   return (
-    <div className="flex items-center justify-center gap-2 bg-brand-soft py-3 text-sm font-semibold text-brand-700">
-      <Hourglass className="h-4 w-4" /> Starts in {parts.join(" ")}
-    </div>
+    <section aria-label="Countdown to the event" className="border-b border-line bg-brand-soft">
+      <div className="mx-auto flex max-w-7xl flex-col items-center gap-3 px-5 py-6 sm:gap-4 sm:px-16 sm:py-10">
+        <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-accent-link sm:text-sm">
+          <Hourglass className="h-4 w-4" /> Starts in
+        </p>
+        {/* role="timer" is not announced on every tick; the date below is the readable version. */}
+        <div role="timer" className="flex items-start gap-1.5 sm:gap-4">
+          {units.map(([label, value], i) => (
+            <div key={label} className="flex items-start gap-1.5 sm:gap-4">
+              <div className="flex flex-col items-center">
+                <span className="min-w-[2.4ch] rounded-2xl bg-surface px-2.5 py-2 text-center text-4xl font-bold tabular-nums leading-none text-ink shadow-sm sm:min-w-[2.2ch] sm:px-5 sm:py-4 sm:text-7xl">
+                  {value}
+                </span>
+                <span className="mt-2 text-[10px] font-semibold uppercase tracking-widest text-subtle sm:text-xs">{label}</span>
+              </div>
+              {i < units.length - 1 && (
+                <span aria-hidden className="pt-1.5 text-3xl font-bold leading-none text-accent-link sm:pt-4 sm:text-6xl">:</span>
+              )}
+            </div>
+          ))}
+        </div>
+        <p className="text-center text-sm text-body sm:text-base">
+          {fmtDate(start)} · {fmtTime(start)}
+        </p>
+      </div>
+    </section>
   );
 }
 

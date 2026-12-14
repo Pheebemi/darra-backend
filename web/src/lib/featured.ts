@@ -11,6 +11,7 @@ export interface FeaturedProduct {
   is_ticket_event?: boolean;
   featured_label?: string;
   event_date?: string;
+  event_end_date?: string;
   location?: string;
   venue_name?: string;
   ticket_tiers?: { price: number; is_sold_out?: boolean }[];
