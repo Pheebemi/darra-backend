@@ -633,6 +633,47 @@ def send_payout_completed_email(payout_request):
     return _send_payout_email(payout_request, 'completed')
 
 
+def send_create_product_reminder_email(*, to_email, seller_name, brand_name='', brand_slug='', test=False):
+    """
+    Nudge a seller whose store has no products to add their first one.
+
+    Takes plain values rather than a user so the same function sends the real
+    reminder and the preview a staff member asks for. Raises if the email cannot
+    be sent, so the caller knows not to mark the seller as reminded.
+    """
+    first_name = (seller_name or '').strip().split(' ')[0] or 'there'
+    context = {
+        'seller_name': first_name,
+        'brand_name': (brand_name or '').strip(),
+        'store_url': f"{settings.FRONTEND_URL}/store/{brand_slug}" if brand_slug else '',
+        'add_product_url': f"{settings.FRONTEND_URL}/dashboard/seller/create-event",
+    }
+    request = RequestFactory().get('/')
+    request.user = AnonymousUser()
+    html_message = render_to_string('users/email/create_product_reminder.html', context, request=request)
+
+    store_line = f" ({context['brand_name']})" if context['brand_name'] else ''
+    plain_message = (
+        f"Hi {first_name},\n\n"
+        f"Your store{store_line} is live on Darra, but it doesn't have any products yet, "
+        f"so buyers have nothing to buy.\n\n"
+        f"Add your first product: {context['add_product_url']}\n\n"
+        "Sellers on Darra list ebooks, templates, courses, music, art and event tickets. "
+        "Buyers pay in naira and get instant access.\n\n"
+        "Need a hand? Open the chat bubble on darra.com.ng and we'll help.\n\n"
+        "Darra"
+    )
+    subject = 'Your Darra store is ready for its first product'
+    send_mail(
+        subject=f'[TEST] {subject}' if test else subject,
+        message=plain_message,
+        html_message=html_message,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[to_email],
+        fail_silently=False,
+    )
+
+
 def send_digital_product_email(user, product):
     """
     Email the purchased digital product to the buyer as an attachment.

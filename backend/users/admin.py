@@ -14,7 +14,7 @@ class UserAdmin(admin.ModelAdmin):
     search_fields = ('email', 'full_name', 'brand_name', 'brand_slug')
     list_filter = ('user_type', 'is_verified', 'is_staff', 'is_superuser', 'store_active')
     ordering = ('email',)
-    readonly_fields = ('last_login', 'date_joined')
+    readonly_fields = ('last_login', 'date_joined', 'product_reminder_sent_at')
     fieldsets = (
         (None, {'fields': ('email', 'password')}),
         ('Personal info', {'fields': (
@@ -22,7 +22,7 @@ class UserAdmin(admin.ModelAdmin):
             'about', 'open_time', 'close_time', 'store_active',
         )}),
         ('Permissions', {'fields': ('is_active', 'is_verified', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
-        ('Important dates', {'fields': ('last_login', 'date_joined')}),
+        ('Important dates', {'fields': ('last_login', 'date_joined', 'product_reminder_sent_at')}),
         ('OTP', {'fields': ('otp', 'otp_created_at')}),
     )
 

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Your Darra store is ready for its first product</title>
+</head>
+<body style="margin:0; padding:24px; background:#f4f4f5; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif; color:#1b1b1f;">
+    <div style="display:none; max-height:0; overflow:hidden; opacity:0;">Your store is live, but buyers have nothing to buy yet. Add your first product.</div>
+    <div style="max-width:520px; margin:0 auto; background:#ffffff; border:1px solid #e4e4e7; border-radius:8px; padding:32px;">
+
+        <p style="margin:0 0 24px; font-size:18px; font-weight:600; color:#5465FF;">Darra</p>
+
+        <p style="margin:0 0 12px; font-size:16px;">Hi {{ seller_name }},</p>
+        <p style="margin:0 0 20px; font-size:15px; line-height:1.55; color:#3f3f46;">
+            Your store{% if brand_name %} <strong>{{ brand_name }}</strong>{% endif %} is live on Darra, but it
+            doesn&rsquo;t have any products yet, so buyers have nothing to buy.
+        </p>
+
+        <p style="margin:0 0 8px; font-size:15px; font-weight:600;">Here&rsquo;s how to get started</p>
+        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="font-size:15px; line-height:1.5; color:#3f3f46;">
+            <tr>
+                <td style="padding:6px 12px 6px 0; vertical-align:top; color:#5465FF; font-weight:600;">1.</td>
+                <td style="padding:6px 0;">Upload your file, or set up your event tickets.</td>
+            </tr>
+            <tr>
+                <td style="padding:6px 12px 6px 0; vertical-align:top; color:#5465FF; font-weight:600;">2.</td>
+                <td style="padding:6px 0;">Set your price in naira.</td>
+            </tr>
+            <tr>
+                <td style="padding:6px 12px 6px 0; vertical-align:top; color:#5465FF; font-weight:600;">3.</td>
+                <td style="padding:6px 0;">Publish it. Buyers get instant access as soon as they pay.</td>
+            </tr>
+        </table>
+
+        <p style="margin:24px 0 0;">
+            <a href="{{ add_product_url }}" style="display:inline-block; background:#5465FF; color:#ffffff; text-decoration:none; padding:12px 24px; border-radius:999px; font-size:15px; font-weight:500;">
+                Add your first product
+            </a>
+        </p>
+
+        <p style="margin:24px 0 0; font-size:14px; line-height:1.55; color:#52525b;">
+            Not sure what to sell? Sellers on Darra list ebooks, templates, courses, music, art and event tickets.
+        </p>
+
+        {% if store_url %}
+        <div style="background:#f4f4f5; border-radius:6px; padding:14px 16px; margin-top:24px;">
+            <p style="margin:0 0 2px; font-size:13px; color:#71717a;">Your store link</p>
+            <p style="margin:0; font-size:14px; word-break:break-all;"><a href="{{ store_url }}" style="color:#5465FF; text-decoration:none;">{{ store_url }}</a></p>
+        </div>
+        {% endif %}
+
+        <p style="margin:24px 0 0; font-size:13px; line-height:1.5; color:#71717a; border-top:1px solid #e4e4e7; padding-top:16px;">
+            Need a hand? Open the chat bubble on darra.com.ng and we&rsquo;ll help.<br>
+            You&rsquo;re receiving this because you opened a seller store on Darra.
+        </p>
+    </div>
+</body>
+</html>
