@@ -8,6 +8,10 @@ const DESCRIPTION =
 export const metadata: Metadata = {
   title: `${TITLE} | Darra`,
   description: DESCRIPTION,
+  // Unlisted: reachable only through the shared link. Nothing on the site links
+  // here, it is not in the sitemap, and search engines are asked not to list it.
+  // Link previews (WhatsApp, X) still work because they read the Open Graph tags.
+  robots: { index: false, follow: true },
   alternates: { canonical: "/tasomfest" },
   openGraph: {
     title: TITLE,
