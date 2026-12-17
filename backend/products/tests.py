@@ -1558,3 +1558,27 @@ class FeaturedProductTests(TestCase):
         mine.refresh_from_db()
         self.assertFalse(mine.is_featured)
         self.assertEqual(mine.featured_label, '')
+
+
+@override_settings(ROOT_URLCONF='products.test_admin_urls')
+class EventAdminTicketEditLinkTests(TestCase):
+    """The "Edit" link beside each ticket type must follow the real admin path (it was hardcoded to /admin/)."""
+
+    def test_edit_link_opens_the_ticket_type_page_where_the_price_is_changed(self):
+        from django.test import Client
+        from django.urls import reverse
+        from core.test_factories import make_event, make_superuser
+        event = make_event(tiers=[('Regular', 3000, 10)])
+        tier = event.ticket_tiers.get()
+        staff = make_superuser()
+        c = Client(); c.force_login(staff)
+
+        page = c.get(reverse('admin:products_product_change', args=[event.pk]))
+        edit_url = reverse('admin:products_tickettier_change', args=[tier.pk])
+        self.assertContains(page, f'href="{edit_url}"')
+        self.assertTrue(edit_url.startswith('/arrad/'))
+        self.assertNotContains(page, f'href="/admin/products/tickettier/{tier.pk}/change/"')
+
+        form = c.get(edit_url)
+        self.assertEqual(form.status_code, 200)
+        self.assertContains(form, 'name="price"')

@@ -201,7 +201,7 @@ class ProductAdmin(admin.ModelAdmin):
                     <td style="border: 1px solid #ddd; padding: 8px; font-size: 16px; font-weight: bold; color: #28a745;">₦{tier.price:,}</td>
                     <td style="border: 1px solid #ddd; padding: 8px; text-align: center; font-weight: 600;">{tier.quantity_available}</td>
                     <td style="border: 1px solid #ddd; padding: 8px; text-align: center;">
-                        <a href="/admin/products/tickettier/{tier.id}/change/" style="color: #007bff; text-decoration: none;">✏️ Edit</a>
+                        <a href="{reverse('admin:products_tickettier_change', args=[tier.id])}" style="color: #007bff; text-decoration: none;">✏️ Edit</a>
                     </td>
                 </tr>
             """)
