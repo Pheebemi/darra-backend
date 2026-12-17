@@ -966,3 +966,202 @@ class OfflineAdminTests(OfflineTicketBase):
             'action': 'issue_offline_tickets', '_selected_action': [self.event.pk, make_event().pk]})
         self.assertEqual(res.status_code, 302)
         self.assertNotIn('issue-offline', res['Location'])
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Bulk offline tickets from a CSV (management command)
+# ──────────────────────────────────────────────────────────────────────────
+import io
+import os
+from datetime import timedelta
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+
+class BulkOfflineTicketTests(OfflineTicketBase):
+    def setUp(self):
+        super().setUp()
+        self.event.slug = 'taraba-social-media-festival'
+        self.event.save(update_fields=['slug'])
+        self.dir = tempfile.mkdtemp(prefix='darra-bulk-')
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def csv(self, text, bom=False):
+        path = os.path.join(self.dir, 'tickets.csv')
+        with open(path, 'w', encoding='utf-8-sig' if bom else 'utf-8', newline='') as fh:
+            fh.write(text)
+        return path
+
+    def run_cmd(self, path, *args):
+        out, err = io.StringIO(), io.StringIO()
+        call_command('bulk_offline_tickets', path, '--event', 'taraba-social-media-festival', '--pause', '0',
+                     *args, stdout=out, stderr=err)
+        return out.getvalue(), err.getvalue()
+
+    def tickets_for(self, email):
+        return FastEventTicket.objects.filter(buyer__email__iexact=email).count()
+
+    # --- dry run ---
+
+    def test_dry_run_checks_rows_but_creates_and_sends_nothing(self):
+        path = self.csv('name,email\nAmina Bello,amina@example.com\nJohn Musa,john@example.com\n')
+        out, _ = self.run_cmd(path, '--tier', 'Regular', '--method', 'transfer')
+        self.assertIn('amina@example.com', out)
+        self.assertIn('2 to issue (2 ticket(s))', out)
+        self.assertIn('Dry run', out)
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+        self.assertEqual(Payment.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 0)
+
+    # --- sending ---
+
+    def test_send_issues_and_emails_everyone_once(self):
+        path = self.csv('name,email,tier,quantity\n'
+                        'Amina Bello,amina@example.com,VIP,1\n'
+                        'John Musa,john@example.com,regular,2\n')
+        out, _ = self.run_cmd(path, '--method', 'transfer', '--send', '--by', self.staff.email)
+        self.assertEqual(self.tickets_for('amina@example.com'), 1)
+        self.assertEqual(self.tickets_for('john@example.com'), 2)
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['amina@example.com', 'john@example.com'])
+        john = Payment.objects.get(user__email='john@example.com')
+        self.assertEqual(john.payment_provider, Payment.PaymentProvider.OFFLINE)
+        self.assertEqual(john.offline_method, 'transfer')
+        self.assertEqual(john.amount, Decimal('10000.00'))   # 2 x Regular at list price
+        self.assertEqual(john.issued_by, self.staff)
+        self.vip.refresh_from_db(); self.regular.refresh_from_db()
+        self.assertEqual((self.vip.quantity_sold, self.regular.quantity_sold), (1, 2))
+        self.assertIn('2 issued', out)
+
+    def test_running_it_again_skips_people_who_already_have_tickets(self):
+        path = self.csv('name,email\nAmina Bello,amina@example.com\n')
+        self.run_cmd(path, '--tier', 'VIP', '--method', 'cash', '--send')
+        mail.outbox.clear()
+        out, _ = self.run_cmd(path, '--tier', 'VIP', '--method', 'cash', '--send')
+        self.assertIn('already has tickets', out)
+        self.assertEqual(self.tickets_for('amina@example.com'), 1)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_allow_repeat_issues_a_second_set(self):
+        path = self.csv('name,email\nAmina Bello,amina@example.com\n')
+        self.run_cmd(path, '--tier', 'VIP', '--method', 'cash', '--send')
+        with patch('apps.payments.offline.DUPLICATE_WINDOW', timedelta(seconds=0)):
+            self.run_cmd(path, '--tier', 'VIP', '--method', 'cash', '--send', '--allow-repeat')
+        self.assertEqual(self.tickets_for('amina@example.com'), 2)
+
+    def test_limit_works_in_batches_across_runs(self):
+        path = self.csv('name,email\n' + ''.join(f'P{i},p{i}@example.com\n' for i in range(5)))
+        self.run_cmd(path, '--tier', 'Regular', '--method', 'cash', '--send', '--limit', '2')
+        self.assertEqual(len(mail.outbox), 2)
+        self.run_cmd(path, '--tier', 'Regular', '--method', 'cash', '--send', '--limit', '2')
+        self.run_cmd(path, '--tier', 'Regular', '--method', 'cash', '--send', '--limit', '2')
+        self.assertEqual(len(mail.outbox), 5)
+        self.assertEqual(FastEventTicket.objects.count(), 5)
+
+    def test_complimentary_is_free_and_needs_a_note(self):
+        path = self.csv('name,email\nGuest One,g1@example.com\n')
+        out, _ = self.run_cmd(path, '--tier', 'VIP', '--method', 'free', '--send')
+        self.assertIn('need a note', out)
+        self.assertEqual(FastEventTicket.objects.count(), 0)
+        self.run_cmd(path, '--tier', 'VIP', '--method', 'free', '--note', 'Invited speaker', '--send')
+        p = Payment.objects.get(user__email='g1@example.com')
+        self.assertEqual((p.offline_method, p.amount, p.offline_note), ('complimentary', Decimal('0.00'), 'Invited speaker'))
+
+    def test_amount_column_accepts_naira_formatting(self):
+        path = self.csv('name,email,amount\nAmina Bello,amina@example.com,"₦15,000"\n')
+        self.run_cmd(path, '--tier', 'VIP', '--method', 'transfer', '--send')
+        self.assertEqual(Payment.objects.get(user__email='amina@example.com').amount, Decimal('15000.00'))
+
+    # --- problem rows are reported and left out; the rest still go ---
+
+    def test_bad_rows_are_left_out_and_good_rows_still_go(self):
+        path = self.csv('name,email,tier,quantity\n'
+                        'Good One,good@example.com,VIP,1\n'
+                        'Bad Email,not-an-email,VIP,1\n'
+                        ',noname@example.com,VIP,1\n'
+                        'Wrong Tier,wt@example.com,Platinum,1\n'
+                        'Zero,zero@example.com,VIP,0\n'
+                        'Good Twice,GOOD@example.com,Regular,1\n')
+        out, _ = self.run_cmd(path, '--method', 'cash', '--send')
+        self.assertIn('is not a valid email', out)
+        self.assertIn('name is empty', out)
+        self.assertIn('no ticket type called "Platinum" (this event has: Regular, VIP)', out)
+        self.assertIn('quantity must be a whole number', out)
+        self.assertIn('listed twice', out)
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['good@example.com'])
+        self.assertEqual(FastEventTicket.objects.count(), 1)
+
+    def test_running_out_of_seats_fails_that_row_only(self):
+        path = self.csv('name,email,quantity\nA,a@example.com,4\nB,b@example.com,4\nC,c@example.com,1\n')
+        out, err = self.run_cmd(path, '--tier', 'VIP', '--method', 'cash', '--send')   # VIP has 5 seats
+        self.assertIn('only 5 left, so some rows will fail', out)
+        self.assertIn('NOT issued', err)
+        self.assertEqual(self.tickets_for('a@example.com'), 4)
+        self.assertEqual(self.tickets_for('b@example.com'), 0)
+        self.assertEqual(self.tickets_for('c@example.com'), 1)
+
+    def test_a_failed_email_keeps_the_tickets_and_is_reported(self):
+        path = self.csv('name,email\nBad Box,bad@example.com\nAmina Bello,amina@example.com\n')
+        with override_settings(EMAIL_BACKEND='apps.payments.tests.FailForBadAddress'):
+            out, err = self.run_cmd(path, '--tier', 'Regular', '--method', 'cash', '--send')
+        self.assertIn('email FAILED', err)
+        self.assertEqual(self.tickets_for('bad@example.com'), 1)
+        self.assertEqual([m.to[0] for m in mail.outbox], ['amina@example.com'])
+        self.assertIn('Resend ticket email', out)
+
+    def test_it_stops_after_three_email_failures_in_a_row(self):
+        path = self.csv('name,email\n' + ''.join(f'P{i},p{i}@example.com\n' for i in range(6)))
+        failing = offline.EmailOutcome(sent=[], failed=['x@example.com'])
+        with patch('apps.payments.management.commands.bulk_offline_tickets.email_offline_tickets', return_value=failing):
+            _, err = self.run_cmd(path, '--tier', 'Regular', '--method', 'cash', '--send')
+        self.assertIn('Stopping: 3 emails failed in a row', err)
+        self.assertEqual(Payment.objects.count(), 3)
+
+    def test_results_file_is_written(self):
+        path = self.csv('name,email\nAmina Bello,amina@example.com\n')
+        out, _ = self.run_cmd(path, '--tier', 'VIP', '--method', 'cash', '--send')
+        reports = [f for f in os.listdir(self.dir) if f.startswith('tickets-results-')]
+        self.assertEqual(len(reports), 1)
+        with open(os.path.join(self.dir, reports[0]), encoding='utf-8') as fh:
+            body = fh.read()
+        self.assertIn('amina@example.com', body)
+        self.assertIn('issued and emailed', body)
+
+    # --- file and option handling ---
+
+    def test_excel_style_file_with_bom_and_odd_headers_works(self):
+        path = self.csv(' Name , EMAIL \nAmina Bello, amina@example.com \n\n', bom=True)
+        self.run_cmd(path, '--tier', 'vip', '--method', 'Bank Transfer', '--send')
+        self.assertEqual(self.tickets_for('amina@example.com'), 1)
+        self.assertEqual(Payment.objects.get().offline_method, 'transfer')
+
+    def test_refuses_bad_setup(self):
+        good = self.csv('name,email\nA,a@example.com\n')
+        with self.assertRaisesMessage(CommandError, 'No event "nope"'):
+            call_command('bulk_offline_tickets', good, '--event', 'nope', stdout=io.StringIO())
+        with self.assertRaisesMessage(CommandError, 'The first row must be headers'):
+            self.run_cmd(self.csv('Amina,amina@example.com\n'))
+        with self.assertRaisesMessage(CommandError, '--tier'):
+            self.run_cmd(good, '--tier', 'Platinum')
+        with self.assertRaisesMessage(CommandError, '--method must be'):
+            self.run_cmd(good, '--method', 'crypto')
+        with self.assertRaisesMessage(CommandError, 'No staff account'):
+            self.run_cmd(good, '--by', 'nobody@example.com')
+        self.assertEqual(Payment.objects.count(), 0)
+
+    def test_ambiguous_tier_word_must_be_written_in_full(self):
+        TicketTier.objects.create(name='VIP Table', color='#000', price=Decimal('50000'), quantity_available=2)
+        self.event.ticket_tiers.add(TicketTier.objects.get(name='VIP Table'))
+        path = self.csv('name,email,tier\nA,a@example.com,table vip\nB,b@example.com,VIP\nC,c@example.com,vip table\n')
+        out, _ = self.run_cmd(path, '--method', 'cash')
+        self.assertIn('no ticket type called "table vip"', out)
+        self.assertIn('row 3    b@example.com', out)
+        self.assertIn('1 x VIP ', out)          # exact name wins over the word match
+        self.assertIn('1 x VIP Table', out)
+
+    def test_invisible_characters_from_copy_paste_are_removed(self):
+        path = self.csv('name,email\n\u2060Buma  Napiya Paninga\u200b,\u200bnapiya@example.com\n')
+        self.run_cmd(path, '--tier', 'Regular', '--method', 'transfer', '--send')
+        p = Payment.objects.get()
+        self.assertEqual(p.user.email, 'napiya@example.com')
+        self.assertEqual(p.user.full_name, 'Buma Napiya Paninga')
