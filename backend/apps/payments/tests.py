@@ -1158,3 +1158,10 @@ class BulkOfflineTicketTests(OfflineTicketBase):
         self.assertIn('row 3    b@example.com', out)
         self.assertIn('1 x VIP ', out)          # exact name wins over the word match
         self.assertIn('1 x VIP Table', out)
+
+    def test_invisible_characters_from_copy_paste_are_removed(self):
+        path = self.csv('name,email\n\u2060Buma  Napiya Paninga\u200b,\u200bnapiya@example.com\n')
+        self.run_cmd(path, '--tier', 'Regular', '--method', 'transfer', '--send')
+        p = Payment.objects.get()
+        self.assertEqual(p.user.email, 'napiya@example.com')
+        self.assertEqual(p.user.full_name, 'Buma Napiya Paninga')

@@ -26,6 +26,7 @@ skipped, so a second run just carries on with the rest of the list.
 import csv
 import re
 import time
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -110,6 +111,13 @@ def parse_amount(text):
     return value, ''
 
 
+def clean(text):
+    """Trim, drop invisible characters that ride along when names are copied from
+    WhatsApp (word joiners, zero-width spaces), and collapse runs of spaces."""
+    visible = ''.join(ch for ch in (text or '') if unicodedata.category(ch) != 'Cf')
+    return ' '.join(visible.split())
+
+
 class Command(BaseCommand):
     help = 'Issue offline tickets to everyone in a CSV file and email them (dry run unless --send).'
 
@@ -181,7 +189,7 @@ class Command(BaseCommand):
                                    '(optional: tier,quantity,method,amount,note).')
             rows, seen = [], {}
             for i, raw in enumerate(reader, start=2):
-                cell = {headers[k]: (v or '').strip() for k, v in raw.items() if k in headers}
+                cell = {headers[k]: clean(v) for k, v in raw.items() if k in headers}
                 if not any(cell.values()):
                     continue  # blank line
                 rows.append(self._row(i, cell, tiers, default_tier, default_method, default_note, seen))
