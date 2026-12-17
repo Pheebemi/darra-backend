@@ -3,7 +3,8 @@ from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.db import models
 from django import forms
-from django.utils.html import format_html
+from django.utils.html import escape, format_html
+from django.utils.safestring import mark_safe
 from .models import Product, Review, TicketCategory, TicketTier
 
 @admin.register(TicketCategory)
@@ -134,8 +135,6 @@ class ProductAdmin(admin.ModelAdmin):
         if not obj.ticket_tiers.exists():
             return "No tickets available"
         
-        from django.utils.html import format_html
-        
         # Calculate total quantity (like your frontend)
         total_quantity = sum(tier.quantity_available for tier in obj.ticket_tiers.all())
         
@@ -143,7 +142,7 @@ class ProductAdmin(admin.ModelAdmin):
         for tier in obj.ticket_tiers.all():
             rows.append(f"""
                 <tr>
-                    <td style="border: 1px solid #ddd; padding: 8px; background-color: {tier.display_color}; color: white; border-radius: 4px; text-align: center; font-weight: bold;">{tier.display_name}</td>
+                    <td style="border: 1px solid #ddd; padding: 8px; background-color: {escape(tier.display_color)}; color: white; border-radius: 4px; text-align: center; font-weight: bold;">{escape(tier.display_name)}</td>
                     <td style="border: 1px solid #ddd; padding: 8px; font-size: 18px; font-weight: bold; color: #28a745;">₦{tier.price:,}</td>
                     <td style="border: 1px solid #ddd; padding: 8px; text-align: center; font-weight: 600;">{tier.quantity_available}</td>
                 </tr>
@@ -177,7 +176,7 @@ class ProductAdmin(admin.ModelAdmin):
         </div>
         """
         
-        return format_html(html)
+        return mark_safe(html)  # every value placed in it is escaped above
     
     ticket_details_table.short_description = "Ticket Details"
     
@@ -197,7 +196,7 @@ class ProductAdmin(admin.ModelAdmin):
             total_quantity += tier.quantity_available
             rows.append(f"""
                 <tr>
-                    <td style="border: 1px solid #ddd; padding: 8px; background-color: {tier.display_color}; color: white; border-radius: 4px; text-align: center; font-weight: bold;">{tier.display_name}</td>
+                    <td style="border: 1px solid #ddd; padding: 8px; background-color: {escape(tier.display_color)}; color: white; border-radius: 4px; text-align: center; font-weight: bold;">{escape(tier.display_name)}</td>
                     <td style="border: 1px solid #ddd; padding: 8px; font-size: 16px; font-weight: bold; color: #28a745;">₦{tier.price:,}</td>
                     <td style="border: 1px solid #ddd; padding: 8px; text-align: center; font-weight: 600;">{tier.quantity_available}</td>
                     <td style="border: 1px solid #ddd; padding: 8px; text-align: center;">
@@ -235,7 +234,7 @@ class ProductAdmin(admin.ModelAdmin):
         </div>
         """
         
-        return format_html(html)
+        return mark_safe(html)  # every value placed in it is escaped above
     
     current_tickets_summary.short_description = "Current Tickets"
     
