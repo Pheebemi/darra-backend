@@ -16,6 +16,7 @@ import {
   Library,
   ShoppingBag as BrowseIcon,
   TicketCheck,
+  ClipboardCheck,
   User,
   Store,
   Tag,
@@ -35,6 +36,7 @@ const sellerNav: NavItem[] = [
   { title: "Purchases",    href: "/dashboard/seller/tickets",            icon: TicketCheck },
   { title: "Discounts",    href: "/dashboard/seller/discounts",          icon: Tag },
   { title: "Verify QR",    href: "/dashboard/seller/verify-tickets",     icon: QrCode },
+  { title: "Attendance",  href: "/dashboard/seller/attendance",         icon: ClipboardCheck },
   { title: "Earnings",     href: "/dashboard/seller/earnings",           icon: DollarSign },
   { title: "My Store",    href: "/dashboard/seller/store",              icon: Store },
 ];
