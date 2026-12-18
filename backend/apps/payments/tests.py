@@ -1165,3 +1165,87 @@ class BulkOfflineTicketTests(OfflineTicketBase):
         p = Payment.objects.get()
         self.assertEqual(p.user.email, 'napiya@example.com')
         self.assertEqual(p.user.full_name, 'Buma Napiya Paninga')
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Seller dashboard: attendance for an event (online + offline tickets)
+# ──────────────────────────────────────────────────────────────────────────
+from rest_framework.test import APIClient
+
+
+class EventAttendanceTests(OfflineTicketBase):
+    URL = '/api/events/attendance/'
+
+    def setUp(self):
+        super().setUp()
+        self.api = APIClient(); self.api.force_authenticate(self.seller)
+
+    def online_ticket(self, buyer, tier=None, **kw):
+        """A ticket the way an online purchase leaves it: a successful gateway payment, not an offline one."""
+        tier = tier or self.regular
+        pay = Payment.objects.create(user=buyer, reference=f'PAYSTACK-{buyer.pk}', amount=tier.price,
+                                     status=Payment.PaymentStatus.SUCCESS, payment_provider='paystack')
+        purchase = Purchase.objects.create(payment=pay, product=self.event, quantity=1, unit_price=tier.price,
+                                           total_price=tier.price, selected_ticket_tier=tier)
+        return FastEventTicket.objects.create(purchase=purchase, buyer=buyer, event=self.event, **kw)
+
+    def test_lists_online_and_offline_tickets_with_names_and_emails(self):
+        self.issue(buyer_name='Amina Bello', buyer_email='amina@example.com')
+        self.online_ticket(make_user(email='ngozi@example.com', full_name='Ngozi Eze'))
+        data = self.api.get(self.URL).json()
+        self.assertEqual(data['event']['id'], self.event.id)
+        got = {a['email']: a for a in data['attendees']}
+        self.assertEqual(set(got), {'amina@example.com', 'ngozi@example.com'})
+        self.assertEqual((got['amina@example.com']['name'], got['amina@example.com']['source']), ('Amina Bello', 'offline'))
+        self.assertEqual((got['ngozi@example.com']['name'], got['ngozi@example.com']['source']), ('Ngozi Eze', 'online'))
+        self.assertEqual(got['amina@example.com']['tier'], 'VIP')
+        self.assertFalse(got['amina@example.com']['attended'])
+        s = data['summary']
+        self.assertEqual((s['total'], s['attended'], s['not_yet'], s['online'], s['offline']), (2, 0, 2, 1, 1))
+
+    def test_scanning_a_ticket_at_the_gate_shows_as_attended(self):
+        r = self.issue(buyer_email='amina@example.com')
+        res = self.api.post(f'/api/events/verify/{r.tickets[0].ticket_id}/')
+        self.assertEqual(res.status_code, 200)
+        data = self.api.get(self.URL).json()
+        a = data['attendees'][0]
+        self.assertTrue(a['attended'])
+        self.assertIsNotNone(a['scanned_at'])
+        self.assertEqual((data['summary']['attended'], data['summary']['not_yet']), (1, 0))
+
+    def test_voided_tickets_are_left_out(self):
+        r = self.issue(buyer_email='amina@example.com')
+        self.issue(buyer_name='John', buyer_email='john@example.com')
+        offline.void_offline_payment(r.payment)
+        data = self.api.get(self.URL).json()
+        self.assertEqual([a['email'] for a in data['attendees']], ['john@example.com'])
+
+    def test_a_buyer_with_two_tickets_appears_twice_and_tiers_are_counted(self):
+        self.issue(quantity=2, buyer_email='amina@example.com', tier=self.regular)
+        self.issue(buyer_name='John', buyer_email='john@example.com', tier=self.vip)
+        s = self.api.get(self.URL).json()['summary']
+        self.assertEqual(s['total'], 3)
+        self.assertEqual({t['name']: t['total'] for t in s['by_tier']}, {'Regular': 2, 'VIP': 1})
+
+    def test_each_seller_sees_only_their_own_events(self):
+        self.issue(buyer_email='amina@example.com')
+        other = APIClient(); other.force_authenticate(make_seller())
+        data = other.get(self.URL).json()
+        self.assertEqual((data['events'], data['attendees'], data['summary']), ([], [], None))
+        self.assertEqual(other.get(self.URL, {'event': self.event.id}).status_code, 404)
+
+    def test_choosing_an_event_and_unknown_ids(self):
+        self.issue(buyer_email='amina@example.com')
+        second = make_event(owner=self.seller, title='Other Fest', tiers=[('Gate', 1000, 5)])
+        self.issue(product=second, tier=second.ticket_tiers.get(), buyer_name='John', buyer_email='john@example.com')
+        self.assertEqual(len(self.api.get(self.URL, {'event': self.event.id}).json()['attendees']), 1)
+        res = self.api.get(self.URL, {'event': second.id}).json()
+        self.assertEqual([a['email'] for a in res['attendees']], ['john@example.com'])
+        self.assertEqual({e['id'] for e in res['events']}, {self.event.id, second.id})
+        self.assertEqual(self.api.get(self.URL, {'event': 999999}).status_code, 404)
+        self.assertEqual(self.api.get(self.URL, {'event': 'abc'}).status_code, 404)
+
+    def test_requires_login_and_empty_for_a_seller_with_no_tickets(self):
+        self.assertIn(APIClient().get(self.URL).status_code, (401, 403))
+        data = self.api.get(self.URL).json()
+        self.assertEqual((data['events'], data['attendees']), ([], []))

@@ -318,3 +318,75 @@ def seller_event_stats(request):
 
 
 
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def event_attendance(request):
+    """
+    Who has a ticket to one of the seller's events, and who has been scanned in.
+
+    GET /api/events/attendance/            -> the seller's most recent event with tickets
+    GET /api/events/attendance/?event=<id> -> that event (must be the seller's own)
+
+    Covers every ticket that is paid for: bought online and issued offline by
+    staff. Cancelled (voided) tickets are left out, since they can't be used.
+    """
+    from django.db.models import Count
+    from products.models import Product
+
+    mine = (Product.objects
+            .filter(owner=request.user, product_type=Product.ProductType.EVENT, fast_tickets__isnull=False)
+            .annotate(n=Count('fast_tickets', distinct=True))
+            .order_by('-event_date', '-id'))
+    events = [{'id': e.id, 'title': e.title, 'slug': e.slug, 'event_date': e.event_date, 'tickets': e.n} for e in mine]
+    raw = request.query_params.get('event')
+    if not events:
+        if raw:   # asking for a specific event the seller doesn't have
+            return Response({'error': 'Event not found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'events': [], 'event': None, 'summary': None, 'attendees': []})
+
+    if raw is None or raw == '':
+        chosen = events[0]
+    else:
+        chosen = next((e for e in events if str(e['id']) == raw), None)
+        if chosen is None:
+            return Response({'error': 'Event not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    tickets = (FastEventTicket.objects
+               .filter(event_id=chosen['id'], event__owner=request.user, purchase__payment__status='success')
+               .select_related('buyer', 'purchase__payment', 'purchase__selected_ticket_tier')
+               .order_by('buyer__full_name', 'buyer__email', 'id'))
+
+    attendees, tiers = [], {}
+    for t in tickets:
+        tier = t.purchase.selected_ticket_tier
+        tier_name = tier.display_name if tier else 'Ticket'
+        offline = t.purchase.payment.payment_provider == 'offline'
+        attendees.append({
+            'ticket_id': str(t.ticket_id),
+            'name': (t.buyer.full_name or '').strip(),
+            'email': t.buyer.email,
+            'tier': tier_name,
+            'source': 'offline' if offline else 'online',
+            'attended': t.is_used,
+            'scanned_at': t.used_at,
+        })
+        row = tiers.setdefault(tier_name, {'name': tier_name, 'total': 0, 'attended': 0})
+        row['total'] += 1
+        row['attended'] += 1 if t.is_used else 0
+
+    attended = sum(1 for a in attendees if a['attended'])
+    return Response({
+        'events': events,
+        'event': chosen,
+        'summary': {
+            'total': len(attendees),
+            'attended': attended,
+            'not_yet': len(attendees) - attended,
+            'online': sum(1 for a in attendees if a['source'] == 'online'),
+            'offline': sum(1 for a in attendees if a['source'] == 'offline'),
+            'by_tier': list(tiers.values()),
+        },
+        'attendees': attendees,
+    })
