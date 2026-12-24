@@ -1,20 +1,23 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowRight, ChevronLeft, ChevronRight, ImagePlus } from "lucide-react";
-import { Footer, Nav } from "./chrome";
-import { Flat } from "./flat";
+import { Flat } from "@/components/objects/flat";
+import o from "@/components/objects/objects.module.css";
+import { ShelfRow } from "@/components/objects/shelf";
+import type { Art, Item, Kind } from "@/components/objects/types";
+import { useStage } from "@/components/objects/use-stage";
+import type { HomeData } from "./data";
 import s from "./home.module.css";
-import type { Stage } from "./stage";
-import type { Art, HomeData, Item, Kind } from "./types";
 
-const KINDS: Kind[] = ["ticket", "book", "disc"];
+type HomeKind = Exclude<Kind, "card">;
+const KINDS: HomeKind[] = ["ticket", "book", "disc"];
 
 // What the hero wears for a category with nothing on sale: brand art, no name.
 const BLANK: Art = { title: "", cover: null };
 
 // The seller's try-on, before they pick a picture.
-const YOURS: Record<Kind, Art> = {
+const YOURS: Record<HomeKind, Art> = {
   ticket: { title: "Your event", cover: null },
   book: { title: "Your book", cover: null },
   disc: { title: "Your music", cover: null },
@@ -35,80 +38,26 @@ const SECTIONS = [
   },
 ] as const;
 
-/** Whether this device should be asked to run the 3D at all. */
-function canRun3d() {
-  const nav = navigator as Navigator & {
-    deviceMemory?: number;
-    connection?: { saveData?: boolean; effectiveType?: string };
-  };
-  if (nav.connection?.saveData || /2g|3g/.test(nav.connection?.effectiveType ?? "")) return false;
-  if ((nav.deviceMemory ?? 8) < 3 || (nav.hardwareConcurrency ?? 8) < 4) return false;
-  return !!document.createElement("canvas").getContext("webgl2");
-}
-
 export function Home({ data }: { data: HomeData }) {
-  const root = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const stage = useRef<Stage | null>(null);
-  const lists = useMemo<Record<Kind, Item[]>>(
+  const lists = useMemo<Record<HomeKind, Item[]>>(
     () => ({ ticket: data.events, book: data.books, disc: data.music }),
     [data],
   );
-  const [on, setOn] = useState<Record<Kind, number>>({ ticket: 0, book: 0, disc: 0 });
+  const [on, setOn] = useState<Record<HomeKind, number>>({ ticket: 0, book: 0, disc: 0 });
   const [picture, setPicture] = useState<string | null>(null);
-  const [off, setOff] = useState(false);
+
+  const looks = useMemo(() => ({
+    ticket: { shop: lists.ticket[0] ?? data.showcase ?? BLANK, sell: YOURS.ticket },
+    book: { shop: lists.book[0] ?? BLANK, sell: YOURS.book },
+    disc: { shop: lists.disc[0] ?? BLANK, sell: YOURS.disc },
+  }), [lists, data.showcase]);
+  const { root, canvas, stage, off, grab } = useStage(looks);
 
   // Only the hero's ticket falls back to the partner event; the Events section
   // lists what can still be bought.
-  const wearing = (kind: Kind): Item | null => lists[kind][on[kind]] ?? (kind === "ticket" ? data.showcase : null);
+  const wearing = (kind: HomeKind): Item | null => lists[kind][on[kind]] ?? (kind === "ticket" ? data.showcase : null);
 
-  useEffect(() => {
-    // ?3d=1 forces the 3D on, ?3d=0 forces the flat version, for testing.
-    const force = new URLSearchParams(location.search).get("3d");
-    if (force === "0" || (force !== "1" && !canRun3d())) return;
-    let gone = false;
-    let made: Stage | null = null;
-
-    const boot = async () => {
-      try {
-        const { Stage } = await import("./stage");
-        if (gone || !canvas.current || !root.current) return;
-        made = new Stage({
-          canvas: canvas.current,
-          root: root.current,
-          force: force === "1",
-          calm: matchMedia("(prefers-reduced-motion: reduce)").matches,
-          onReady: () => root.current?.setAttribute("data-live", ""),
-          onGiveUp: () => { root.current?.removeAttribute("data-live"); stage.current = null; setOff(true); },
-        });
-        stage.current = made;
-        await made.start(
-          { ticket: lists.ticket[0] ?? data.showcase ?? BLANK, book: lists.book[0] ?? BLANK, disc: lists.disc[0] ?? BLANK },
-          YOURS,
-        );
-      } catch {
-        // No WebGL after all: the flat objects are already on the page.
-        root.current?.removeAttribute("data-live");
-      }
-    };
-    // Text, links and covers come first; the 3D waits until the page is idle.
-    const idle = () => ("requestIdleCallback" in window ? requestIdleCallback(boot, { timeout: 2500 }) : setTimeout(boot, 400));
-    if (document.readyState === "complete") idle();
-    else addEventListener("load", idle, { once: true });
-
-    const el = root.current;
-    const surface = canvas.current;
-    return () => {
-      gone = true;
-      removeEventListener("load", idle);
-      made?.destroy();
-      stage.current = null;
-      el?.removeAttribute("data-live");
-      surface?.removeAttribute("data-on");
-    };
-  }, [lists, data.showcase]);
-
-  const choose = (kind: Kind, i: number) => {
+  const choose = (kind: HomeKind, i: number) => {
     if (on[kind] === i || !lists[kind][i]) return;
     setOn({ ...on, [kind]: i });
     stage.current?.wear(kind, "shop", lists[kind][i]);
@@ -122,36 +71,12 @@ export function Home({ data }: { data: HomeData }) {
     KINDS.forEach((k) => stage.current?.wear(k, "sell", { ...YOURS[k], cover: url }));
   };
 
-  // Dragging turns the object; a plain tap still opens the product.
-  const grab = (kind: Kind) => {
-    let x: number | null = null;
-    let moved = 0;
-    return {
-      onPointerDown: (e: React.PointerEvent) => { x = e.clientX; moved = 0; stage.current?.hold(kind, true); },
-      onPointerMove: (e: React.PointerEvent) => {
-        if (x === null) return;
-        const dx = e.clientX - x;
-        x = e.clientX;
-        moved += Math.abs(dx);
-        if (moved > 6 && !e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.setPointerCapture(e.pointerId);
-        stage.current?.turn(kind, dx);
-      },
-      onPointerUp: () => { x = null; stage.current?.hold(kind, false); },
-      onPointerCancel: () => { x = null; stage.current?.hold(kind, false); },
-      onLostPointerCapture: () => { x = null; stage.current?.hold(kind, false); },
-      onDragStart: (e: React.DragEvent) => e.preventDefault(),
-      onClickCapture: (e: React.MouseEvent) => { if (moved > 6) { e.preventDefault(); e.stopPropagation(); } },
-    };
-  };
-  const grabs = useRef<Record<Kind, ReturnType<typeof grab>> | null>(null);
-  grabs.current ??= { ticket: grab("ticket"), book: grab("book"), disc: grab("disc") };
-
-  const slot = (kind: Kind, name: "hero" | "main", cls = "") => {
+  const slot = (kind: HomeKind, name: "hero" | "main", cls = "") => {
     const item = wearing(kind);
     const props = {
-      className: `${s.slot} ${s.drag} ${cls}`,
+      className: `${o.slot} ${o.drag} ${cls}`,
       "data-slot3d": `${kind}:${name}`,
-      ...grabs.current![kind],
+      ...grab[kind],
     };
     const flat = <Flat art={item ?? BLANK} shape={kind} eager={name === "hero"} />;
     return item
@@ -161,9 +86,7 @@ export function Home({ data }: { data: HomeData }) {
 
   return (
     <div ref={root} className={s.page}>
-      <canvas ref={canvas} className={s.canvas} aria-hidden="true" hidden={off} />
-      <Nav />
-      <main>
+      <canvas ref={canvas} className={o.canvas} aria-hidden="true" hidden={off} />
         <section className={`${s.band} ${s.hero}`}>
           <h1><span>Books,</span><span>beats and</span><span>tickets.</span></h1>
           <div className={s.cluster}>
@@ -232,18 +155,7 @@ export function Home({ data }: { data: HomeData }) {
                 See everything <ArrowRight className="h-5 w-5" />
               </Link>
             </div>
-            <ul className={s.row} tabIndex={0} aria-label="Just added products">
-              {data.latest.map((item) => (
-                <li key={item.id} className={s.item} data-shape={item.shape}>
-                  <Link href={item.href} className="block">
-                    <div className={s.flatSlot}><Flat art={item} shape={item.shape} /></div>
-                    <p className="mt-10 line-clamp-2 text-lg font-bold leading-tight tracking-tight">{item.title}</p>
-                    <p className="mt-1 truncate text-body">{item.seller}</p>
-                    <p className="mt-1 font-bold tabular-nums">{item.price}</p>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            <ShelfRow items={data.latest} label="Just added products" />
           </section>
         )}
 
@@ -251,7 +163,7 @@ export function Home({ data }: { data: HomeData }) {
           <h2>Now try yours.</h2>
           <div className={s.trio}>
             {KINDS.map((k) => (
-              <div key={k} className={s.slot} data-slot3d={`${k}:sell`}>
+              <div key={k} className={o.slot} data-slot3d={`${k}:sell`}>
                 <Flat art={{ ...YOURS[k], cover: picture }} shape={k} />
               </div>
             ))}
@@ -271,8 +183,6 @@ export function Home({ data }: { data: HomeData }) {
             </div>
           </div>
         </section>
-      </main>
-      <Footer />
     </div>
   );
 }

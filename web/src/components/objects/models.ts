@@ -189,6 +189,16 @@ export function makeBook(): Model {
   };
 }
 
+/** For files with no better shape: a print mounted on a thin board. */
+export function makeCard(): Model {
+  const root = new THREE.Group();
+  const front = paper({ roughness: 0.4 });
+  const back = paper({ color: "#5465FF", roughness: 0.5 });
+  const edge = paper({ color: "#DDE8FF" });
+  root.add(new THREE.Mesh(slab(1, 1.25, 0.035, { left: 0.045, right: 0.045 }), [front, back, edge]));
+  return { root, size: { w: 1, h: 1.25 }, act() {}, wear([map]) { swap(front, map); } };
+}
+
 export function makeDisc(): Model {
   const root = new THREE.Group();
   const front = paper({ roughness: 0.38 });

@@ -14,6 +14,9 @@ export function ThemedToaster() {
     <Toaster
       richColors
       position="top-right"
+      // Clear of the floating nav.
+      offset={{ top: 92, right: 20 }}
+      mobileOffset={{ top: 88 }}
       theme={resolvedTheme === "dark" ? "dark" : "light"}
     />
   );

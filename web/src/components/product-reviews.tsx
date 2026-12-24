@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Loader2, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Busy, H2, Panel, btn } from "@/components/kit";
 import { Textarea } from "@/components/ui/textarea";
-import { StarRating, StarPicker, RatingSummary } from "@/components/star-rating";
+import { StarRating, StarPicker } from "@/components/star-rating";
 import { useAuth } from "@/lib/auth/auth-context";
 import { errorMessage } from "@/lib/api/errors";
 
@@ -116,86 +116,68 @@ export function ProductReviews({ productId }: { productId: number | string }) {
   if (!data) return null;
 
   return (
-    <section className="rounded-3xl border border-line bg-surface p-6 sm:p-8">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-ink">
-          Reviews
-          {data.review_count > 0 && (
-            <span className="ml-2 text-sm font-normal text-faint">
-              ({data.review_count})
-            </span>
-          )}
-        </h2>
-        <RatingSummary average={data.average_rating} count={data.review_count} />
+    <section className="grid grid-cols-1 gap-x-[6vw] gap-y-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      <div>
+        <H2>Reviews</H2>
+        {data.review_count > 0 && data.average_rating !== null && (
+          <div className="mt-5 flex items-end gap-4">
+            <p className="text-7xl font-extrabold leading-none tracking-[-0.05em] tabular-nums text-ink">{data.average_rating.toFixed(1)}</p>
+            <div className="pb-1">
+              <StarRating value={data.average_rating} size="lg" />
+              <p className="mt-1 text-body">{data.review_count} {data.review_count === 1 ? "review" : "reviews"}</p>
+            </div>
+          </div>
+        )}
+        {!data.can_review && !isAuthenticated && (
+          <p className="mt-5 max-w-sm text-lg text-body">Only people who bought this can review it.</p>
+        )}
       </div>
 
-      {/* Write / edit — only for people who actually bought it. */}
-      {data.can_review && (
-        <div className="mb-8 rounded-2xl border border-line bg-surface-2 p-5">
-          <p className="mb-3 text-sm font-medium text-ink">
-            {data.has_reviewed ? "Your review" : "Rate this product"}
-          </p>
-          <StarPicker value={rating} onChange={setRating} disabled={submitting} />
-          <Textarea
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="Share what you thought (optional)"
-            rows={3}
-            maxLength={2000}
-            className="mt-4"
-          />
-          <div className="mt-4 flex items-center gap-2">
-            <Button onClick={submit} disabled={submitting} className="rounded-full">
-              {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {data.has_reviewed ? "Update review" : "Post review"}
-            </Button>
-            {data.has_reviewed && (
-              <Button
-                variant="ghost"
-                onClick={remove}
-                disabled={submitting}
-                className="rounded-full text-err"
-              >
-                <Trash2 className="mr-1.5 h-4 w-4" />
-                Delete
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Nudge signed-out visitors, but don't imply anyone can review. */}
-      {!data.can_review && !isAuthenticated && (
-        <p className="mb-6 rounded-2xl bg-brand-soft px-4 py-3 text-sm text-body">
-          Only verified buyers can leave a review.
-        </p>
-      )}
-
-      {data.results.length === 0 ? (
-        <p className="py-6 text-center text-sm text-faint">
-          No reviews yet — be the first to share your thoughts.
-        </p>
-      ) : (
-        <ul className="divide-y divide-line">
-          {data.results.map((review) => (
-            <li key={review.id} className="py-4">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <StarRating value={review.rating} size="sm" />
-                <span className="text-sm font-medium text-ink">{review.user_name}</span>
-                {review.is_own && (
-                  <span className="rounded-full bg-brand-softer px-2 py-0.5 text-[11px] font-medium text-accent-link">
-                    You
-                  </span>
-                )}
-                <span className="text-xs text-faint">{fmtDate(review.created_at)}</span>
-              </div>
-              {review.comment && (
-                <p className="mt-2 text-sm leading-relaxed text-body">{review.comment}</p>
+      <div>
+        {/* Write / edit — only for people who actually bought it. */}
+        {data.can_review && (
+          <Panel className="mb-8">
+            <p className="mb-4 text-xl font-extrabold tracking-tight text-ink">{data.has_reviewed ? "Your review" : "How was it?"}</p>
+            <StarPicker value={rating} onChange={setRating} disabled={submitting} />
+            <Textarea
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="Say what you thought (optional)"
+              aria-label="Your review"
+              rows={3}
+              maxLength={2000}
+              className="mt-5"
+            />
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button type="button" onClick={submit} disabled={submitting} className={btn()}>
+                <Busy on={submitting} label="Saving">{data.has_reviewed ? "Update review" : "Post review"}</Busy>
+              </button>
+              {data.has_reviewed && (
+                <button type="button" onClick={remove} disabled={submitting} className={btn({ tone: "danger" })}>
+                  <Trash2 /> Delete
+                </button>
               )}
-            </li>
-          ))}
-        </ul>
-      )}
+            </div>
+          </Panel>
+        )}
+
+        {data.results.length === 0 ? (
+          <p className="text-lg text-body">No reviews yet.</p>
+        ) : (
+          <ul className="border-t-2 border-line-strong">
+            {data.results.map((review) => (
+              <li key={review.id} className="border-b-2 border-line-strong py-6">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="text-lg font-bold text-ink">{review.user_name}{review.is_own && " (you)"}</span>
+                  <StarRating value={review.rating} />
+                  <span className="text-body">{fmtDate(review.created_at)}</span>
+                </div>
+                {review.comment && <p className="mt-2 max-w-[65ch] text-lg leading-relaxed text-body [overflow-wrap:anywhere]">{review.comment}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

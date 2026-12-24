@@ -1,359 +1,163 @@
 "use client";
-import { useEffect, useState, Suspense } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
-import Link from "next/link";
-import { SafeImage } from "@/components/safe-image";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Search, ShoppingBag, X, SlidersHorizontal } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Search, X } from "lucide-react";
 import { toast } from "sonner";
-import { RatingSummary } from "@/components/star-rating";
-import { featuredLabel } from "@/lib/featured";
+import { Band, Busy, Empty, Title, btn, gutter } from "@/components/kit";
+import { Shelves, ShelvesLoading } from "@/components/objects/shelf";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { type ApiProduct, type Item, toItem } from "@/lib/product";
+import { cn } from "@/lib/utils";
 
-interface TicketTier {
-  id: number;
-  name: string;
-  price: number;
-  remaining_quantity: number;
-  is_sold_out: boolean;
-}
-
-interface Product {
-  id: number;
-  slug?: string;
-  title: string;
-  description: string;
-  price: number;
-  product_type: string;
-  cover_image?: string;
-  created_at: string;
-  is_featured?: boolean;
-  featured_label?: string;
-  ticket_tiers?: TicketTier[];
-  is_ticket_event?: boolean;
-  seller_name: string;
-  average_rating?: number | null;
-  review_count?: number;
-}
-
-// These ids must be real Product.product_type values, since the server now
-// filters on them. The previous list used labels like "ebook" and "course"
-// that match no product type, so those chips always returned nothing.
+// These ids must be real Product.product_type values, since the server
+// filters on them.
 const CATEGORIES = [
-  { id: "all", label: "All" },
-  { id: "pdf", label: "eBooks (PDF)" },
-  { id: "docx", label: "eBooks (DOCX)" },
+  { id: "all", label: "Everything" },
+  { id: "pdf", label: "eBooks" },
+  { id: "docx", label: "Word files" },
   { id: "mp3", label: "Audio" },
   { id: "event", label: "Events" },
 ];
 
 const PAGE_SIZE = 24;
 
-function getMinPrice(p: Product): number | null {
-  if (p.is_ticket_event && p.ticket_tiers?.length) {
-    const prices = p.ticket_tiers.filter((t) => !t.is_sold_out).map((t) => t.price);
-    return prices.length ? Math.min(...prices) : null;
-  }
-  return p.price || null;
-}
+// ?type=event opens the page on that category, so other pages can link to it.
+const typeFrom = (value: string | null) => (CATEGORIES.some((c) => c.id === value) ? value! : "all");
 
 function ProductsContent() {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const [products, setProducts] = useState<Product[]>([]);
+  const params = useSearchParams();
+  const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState(searchParams.get("search") || "");
-  // ?type=event opens the page on that category, so other pages can link to it.
-  const [category, setCategory] = useState(() => {
-    const type = searchParams.get("type");
-    return CATEGORIES.some((c) => c.id === type) ? type! : "all";
-  });
-  const [sort, setSort] = useState("newest");
-
   const [loadingMore, setLoadingMore] = useState(false);
+  const [search, setSearch] = useState(params.get("search") || "");
+  const [category, setCategory] = useState(() => typeFrom(params.get("type")));
+  const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
   const [hasNext, setHasNext] = useState(false);
   const [total, setTotal] = useState(0);
 
+  // The nav's search box and links lead back to this same page, so follow the
+  // address whenever it changes, not just the first time.
+  useEffect(() => {
+    setSearch(params.get("search") || "");
+    setCategory(typeFrom(params.get("type")));
+  }, [params]);
+
   // Search, category and sort are all applied by the server. With paging the
   // browser only holds one page, so filtering or sorting here would only
-  // affect that page — "cheapest first" would show the cheapest of page 1,
-  // not of the catalogue. Debounced so typing doesn't fire a request per key.
+  // affect that page. Debounced so typing doesn't fire a request per key.
   useEffect(() => {
-    const t = setTimeout(() => { fetchProducts(1); }, 300);
-    return () => clearTimeout(t);
+    let stale = false;
+    const t = setTimeout(() => load(1, () => stale), 300);
+    return () => { stale = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, category, sort]);
 
-  const fetchProducts = async (targetPage: number) => {
-    const isFirst = targetPage === 1;
-    isFirst ? setLoading(true) : setLoadingMore(true);
-
+  const load = async (target: number, isStale = () => false) => {
+    const first = target === 1;
+    (first ? setLoading : setLoadingMore)(true);
     try {
-      const q = new URLSearchParams({
-        page: String(targetPage),
-        page_size: String(PAGE_SIZE),
-        ordering: sort,
-      });
+      const q = new URLSearchParams({ page: String(target), page_size: String(PAGE_SIZE), ordering: sort });
       if (search.trim()) q.set("search", search.trim());
       if (category !== "all") q.set("product_type", category);
 
       const res = await fetch(`/api/products?${q}`);
-      if (!res.ok) throw new Error("Failed to fetch");
+      if (!res.ok) throw new Error("Could not load products");
       const data = await res.json();
+      if (isStale()) return;
 
       // Tolerate an unpaginated response in case an older backend is live.
-      const results: Product[] = Array.isArray(data) ? data : data.results || [];
+      const results: ApiProduct[] = Array.isArray(data) ? data : data.results || [];
       const meta = Array.isArray(data) ? null : data.pagination;
-
-      setProducts((prev) => (isFirst ? results : [...prev, ...results]));
-      setPage(targetPage);
-      setHasNext(meta ? meta.has_next : false);
-      setTotal(meta ? meta.total_items : results.length);
-    } catch (e: any) {
-      toast.error(e.message || "Failed to load products");
-      if (isFirst) { setProducts([]); setTotal(0); setHasNext(false); }
+      setItems((was) => (first ? results.map(toItem) : [...was, ...results.map(toItem)]));
+      setPage(target);
+      setHasNext(meta?.has_next ?? false);
+      setTotal(meta?.total_items ?? results.length);
+    } catch (e) {
+      if (isStale()) return;
+      toast.error(e instanceof Error ? e.message : "Could not load products");
+      if (first) { setItems([]); setTotal(0); setHasNext(false); }
     } finally {
-      isFirst ? setLoading(false) : setLoadingMore(false);
+      if (!isStale()) (first ? setLoading : setLoadingMore)(false);
     }
   };
 
-  // Server already filtered and sorted; render what it returned.
-  const filtered = products;
+  const clear = () => { setSearch(""); setCategory("all"); };
 
   return (
-    <div className="min-h-screen bg-page">
-      {/* Page header */}
-      <div className="mx-auto max-w-7xl px-5 pt-12 sm:px-16">
-        <p className="mb-3 text-sm font-semibold uppercase tracking-widest text-accent-link">
-          Marketplace
-        </p>
-        <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h1 className="text-4xl font-semibold leading-tight text-ink sm:text-5xl">
-              Browse Products
-            </h1>
-            {!loading && (
-              <p className="mt-2 text-body">
-                {filtered.length} {filtered.length === 1 ? "product" : "products"} available
-              </p>
-            )}
-          </div>
-
-          {/* Search + Sort */}
-          <div className="flex items-center gap-3">
-            <div className="relative flex-1 sm:flex-none">
-              <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-              <Input
-                placeholder="Search products..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="h-11 w-full rounded-full border-line-strong bg-surface pl-11 pr-9 focus-visible:ring-brand-300 sm:w-64"
-              />
-              {search && (
-                <button
-                  onClick={() => setSearch("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-faint hover:text-ink"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-
-            <Select value={sort} onValueChange={setSort}>
-              <SelectTrigger className="h-11 w-40 rounded-full border-line-strong bg-surface text-sm">
-                <SlidersHorizontal className="mr-1 h-3.5 w-3.5 text-accent-link" />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="rounded-2xl">
-                <SelectItem value="newest">Newest first</SelectItem>
-                <SelectItem value="price_asc">Price: Low → High</SelectItem>
-                <SelectItem value="price_desc">Price: High → Low</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+    <>
+      <Band className="pb-8 sm:pb-10">
+        <Title>Browse</Title>
+        <div className="relative mt-7 max-w-3xl">
+          <label htmlFor="browse-search" className="sr-only">Search products</label>
+          <Search className="pointer-events-none absolute left-6 top-1/2 size-6 -translate-y-1/2 text-ink-dark" />
+          <input
+            id="browse-search" value={search} onChange={(e) => setSearch(e.target.value)} enterKeyHint="search" autoComplete="off"
+            placeholder="Search by name or seller"
+            className="h-16 w-full rounded-full bg-white pl-16 pr-16 text-lg font-medium text-ink-dark outline-none placeholder:text-[#4B5563] focus-visible:ring-4 focus-visible:ring-brand-300 sm:h-[72px] sm:text-xl"
+          />
+          {search && (
+            <button type="button" onClick={() => setSearch("")} aria-label="Clear search" className="absolute right-3 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full text-ink-dark hover:bg-brand-100">
+              <X className="size-5" />
+            </button>
+          )}
         </div>
-
-        {/* Category chips */}
-        <div className="scrollbar-hide mt-8 flex gap-2 overflow-x-auto pb-1">
-          {CATEGORIES.map((cat) => (
+        <div role="tablist" aria-label="Category" className="-mx-5 mt-7 flex gap-1 overflow-x-auto px-5 [scrollbar-width:none] sm:mx-0 sm:px-0">
+          {CATEGORIES.map((c) => (
             <button
-              key={cat.id}
-              onClick={() => setCategory(cat.id)}
-              className={`shrink-0 rounded-full border px-5 py-2 text-sm font-medium transition-colors ${
-                category === cat.id
-                  ? "border-brand-500 bg-brand-500 text-white"
-                  : "border-line-strong bg-surface text-body hover:border-brand-300 hover:text-accent-link"
-              }`}
+              key={c.id} type="button" role="tab" aria-selected={category === c.id} onClick={() => setCategory(c.id)}
+              className={cn(btn({ tone: category === c.id ? "white" : "line", size: "md" }), category !== c.id && "shadow-none")}
             >
-              {cat.label}
+              {c.label}
             </button>
           ))}
         </div>
+      </Band>
 
-        {/* Active filters */}
-        {(search || category !== "all") && !loading && (
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="text-sm text-body">
-              {filtered.length} result{filtered.length !== 1 ? "s" : ""} for
-            </span>
-            {search && (
-              <button
-                onClick={() => setSearch("")}
-                className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-brand-soft px-3 py-1 text-sm text-brand-700 hover:bg-brand-softer"
-              >
-                "{search}" <X className="h-3 w-3" />
-              </button>
-            )}
-            {category !== "all" && (
-              <button
-                onClick={() => setCategory("all")}
-                className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-brand-soft px-3 py-1 text-sm text-brand-700 hover:bg-brand-softer"
-              >
-                {CATEGORIES.find((c) => c.id === category)?.label} <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      <div className={cn("py-8 sm:py-12", gutter)}>
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3 sm:mb-10">
+          <p className="text-lg text-body" aria-live="polite">
+            {loading ? "Looking…" : `${total} ${total === 1 ? "product" : "products"}${search.trim() ? ` for “${search.trim()}”` : ""}`}
+          </p>
+          <Select value={sort} onValueChange={setSort}>
+            <SelectTrigger aria-label="Sort by" className="font-bold"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="newest">Newest first</SelectItem>
+              <SelectItem value="price_asc">Cheapest first</SelectItem>
+              <SelectItem value="price_desc">Most expensive first</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
 
-      {/* Grid */}
-      <div className="mx-auto max-w-7xl px-5 py-10 sm:px-16 sm:py-14">
         {loading ? (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {[...Array(8)].map((_, i) => (
-              <div key={i} className="overflow-hidden rounded-3xl border border-line bg-surface">
-                <div className="h-48 animate-pulse bg-brand-soft" />
-                <div className="space-y-2 p-5">
-                  <div className="h-4 w-3/4 animate-pulse rounded bg-inset" />
-                  <div className="h-3 w-1/2 animate-pulse rounded bg-inset" />
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="h-4 w-16 animate-pulse rounded bg-inset" />
-                    <div className="h-8 w-16 animate-pulse rounded-full bg-inset" />
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center">
-            <img src="/illustrations/web-search.svg" alt="" className="mb-6 h-40 w-auto" />
-            <p className="text-xl font-semibold text-ink">No products found</p>
-            <p className="mt-1 text-body">
-              {search ? "Try different keywords" : "No products in this category yet"}
-            </p>
-            {(search || category !== "all") && (
-              <button
-                onClick={() => { setSearch(""); setCategory("all"); }}
-                className="mt-6 rounded-full border border-brand-500 px-6 py-2 font-medium text-accent-link transition-colors hover:bg-brand-500 hover:text-white"
-              >
-                Clear filters
-              </button>
-            )}
-          </div>
+          <ShelvesLoading />
+        ) : items.length === 0 ? (
+          <Empty
+            title={search.trim() ? "Nothing matches that." : "Nothing here yet."}
+            action={(search || category !== "all") && <button type="button" onClick={clear} className={btn()}>Show everything</button>}
+          >
+            {search.trim() ? "Try fewer words, or the seller's name." : "Nobody has listed one of these yet."}
+          </Empty>
         ) : (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filtered.map((product) => {
-              const price = getMinPrice(product);
-              const typeLabel = product.product_type
-                ? product.product_type.charAt(0).toUpperCase() + product.product_type.slice(1).toLowerCase()
-                : "Digital";
-
-              return (
-                <Link
-                  key={product.id}
-                  href={`/products/${product.slug || product.id}`}
-                  className={`group overflow-hidden rounded-3xl border bg-surface transition-shadow duration-300 hover:shadow-xl ${product.is_featured ? "border-brand-500 ring-2 ring-brand-500" : "border-line"}`}
-                >
-                  {/* Thumbnail */}
-                  <div className="relative h-48 overflow-hidden bg-brand-soft">
-                    {product.cover_image ? (
-                      <SafeImage
-                        src={product.cover_image}
-                        alt={product.title}
-                        fill
-                        className="object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <ShoppingBag className="h-9 w-9 text-brand-300" />
-                      </div>
-                    )}
-                    <span className="absolute left-3 top-3 rounded-full bg-ink/70 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
-                      {typeLabel}
-                    </span>
-                    {product.is_featured && (
-                      <span className="absolute right-3 top-3 rounded-full bg-brand-500 px-3 py-1 text-xs font-semibold text-white">
-                        ★ {featuredLabel(product)}
-                      </span>
-                    )}
-                    {price === null && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-ink/60">
-                        <span className="rounded-full bg-white/15 px-4 py-1.5 text-sm font-medium text-white">Sold out</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Info */}
-                  <div className="p-5">
-                    <h3 className="truncate text-lg font-semibold text-strong transition-colors group-hover:text-accent-link">
-                      {product.title}
-                    </h3>
-                    {product.seller_name && (
-                      <p className="mt-0.5 truncate text-sm text-body">
-                        {product.seller_name}
-                      </p>
-                    )}
-                    <RatingSummary
-                      average={product.average_rating ?? null}
-                      count={product.review_count ?? 0}
-                      size="sm"
-                      className="mt-2"
-                    />
-                    <div className="mt-4 flex items-center justify-between">
-                      <span className="font-semibold text-ink">
-                        {price !== null ? `₦${price.toLocaleString()}` : "—"}
-                      </span>
-                      <span className="rounded-full border border-brand-500 px-4 py-1.5 text-sm font-medium text-accent-link transition-colors group-hover:bg-brand-500 group-hover:text-white">
-                        View
-                      </span>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        )}
-
-        {!loading && filtered.length > 0 && (
-          <div className="mt-12 flex flex-col items-center gap-3 pb-16">
-            <p className="text-sm text-body">
-              Showing {filtered.length} of {total} {total === 1 ? "product" : "products"}
-            </p>
+          <>
+            <Shelves items={items} />
             {hasNext && (
-              <button
-                onClick={() => fetchProducts(page + 1)}
-                disabled={loadingMore}
-                className="rounded-full border border-brand-500 px-8 py-3 font-medium text-accent-link transition-colors hover:bg-brand-500 hover:text-white disabled:opacity-50"
-              >
-                {loadingMore ? "Loading..." : "Load more products"}
-              </button>
+              <div className="mt-14 flex justify-center">
+                <button type="button" onClick={() => load(page + 1)} disabled={loadingMore} className={btn({ size: "lg" })}>
+                  <Busy on={loadingMore} label="Loading">Show more ({total - items.length} left)</Busy>
+                </button>
+              </div>
             )}
-          </div>
+          </>
         )}
       </div>
-    </div>
+    </>
   );
 }
 
 export default function ProductsPage() {
   return (
-    <Suspense fallback={<div className="flex min-h-[60vh] items-center justify-center bg-page"><p className="text-body">Loading...</p></div>}>
+    <Suspense fallback={<div className="min-h-[60vh]" />}>
       <ProductsContent />
     </Suspense>
   );

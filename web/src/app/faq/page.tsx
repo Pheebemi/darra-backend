@@ -1,5 +1,7 @@
 import { Metadata } from "next";
 import { FaqAccordion, type FaqSection } from "@/components/faq-accordion";
+import { H2, PageHead, btn, gutter } from "@/components/kit";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "FAQ — Darra",
@@ -97,38 +99,14 @@ const sections: FaqSection[] = [
 
 export default function FaqPage() {
   return (
-    <div className="bg-page">
-      <div className="border-b border-line bg-surface">
-        <div className="mx-auto flex max-w-4xl flex-col items-center gap-6 px-6 py-12 text-center sm:flex-row sm:text-left">
-          <img src="/illustrations/web-search.svg" alt="" className="w-40 shrink-0" />
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-accent-link">Support</p>
-            <h1 className="mt-2 text-3xl font-semibold text-ink sm:text-4xl">
-              Frequently Asked Questions
-            </h1>
-            <p className="mt-2 text-sm text-subtle">
-              Answers to common questions about buying, selling, and getting paid on Darra.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className="mx-auto max-w-3xl px-6 py-12">
-        <FaqAccordion sections={sections} />
-
-        <div className="mt-12 rounded-xl border border-line bg-surface p-6 text-center shadow-sm">
-          <p className="text-sm font-semibold text-ink">Still have questions?</p>
-          <p className="mt-1 text-sm text-body">
-            Can&apos;t find what you&apos;re looking for? Reach out and we&apos;ll help.
-          </p>
-          <a
-            href="mailto:support@darra.com.ng"
-            className="mt-4 inline-flex rounded-full bg-brand-500 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-600"
-          >
-            Contact support
-          </a>
-        </div>
-      </div>
-    </div>
+    <>
+      <PageHead title="Help" lead="Straight answers about buying, selling and getting paid." />
+      <div className={cn("py-12 sm:py-20", gutter)}><FaqAccordion sections={sections} /></div>
+      <section className={cn("bg-surface py-14 sm:py-20", gutter)}>
+        <H2>Still stuck?</H2>
+        <p className="mt-4 max-w-md text-lg text-body">Write to us and we&apos;ll get back to you.</p>
+        <a href="mailto:support@darra.com.ng" className={cn(btn({ size: "lg" }), "mt-7")}>support@darra.com.ng</a>
+      </section>
+    </>
   );
 }

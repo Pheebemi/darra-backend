@@ -1,5 +1,5 @@
-import { getHomeData } from "@/components/home3d/data";
-import { Home } from "@/components/home3d/home";
+import { getHomeData } from "@/components/home/data";
+import { Home } from "@/components/home/home";
 
 export const revalidate = 120;
 

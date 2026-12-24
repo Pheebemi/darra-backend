@@ -2,13 +2,16 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { SafeImage } from "@/components/safe-image";
+import { Minus, Plus, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
+import { Band, Busy, Title, btn, gutter } from "@/components/kit";
+import { Flat } from "@/components/objects/flat";
+import o from "@/components/objects/objects.module.css";
 import { useCart } from "@/lib/cart/cart-context";
 import { useAuth } from "@/lib/auth/auth-context";
-import { Separator } from "@/components/ui/separator";
-import { Trash2, Plus, Minus, ArrowRight, Shield, Zap, Package, CreditCard, Tag, X, Loader2 } from "lucide-react";
-import { toast } from "sonner";
 import { errorMessage } from "@/lib/api/errors";
+import { naira, shapeOf } from "@/lib/product";
+import { cn, getImageUrl } from "@/lib/utils";
 
 interface AppliedCoupon {
   code: string;
@@ -18,7 +21,7 @@ interface AppliedCoupon {
 
 export default function CartPage() {
   const { items, removeItem, updateQuantity, getTotal, clearCart } = useCart();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, initialized } = useAuth();
   const router = useRouter();
   const [processing, setProcessing] = useState(false);
   const [couponInput, setCouponInput] = useState("");
@@ -26,8 +29,9 @@ export default function CartPage() {
   const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
 
   useEffect(() => {
-    if (!isAuthenticated) router.push("/login");
-  }, [isAuthenticated, router]);
+    // Wait until we know: on a refresh everyone looks signed out for a moment.
+    if (initialized && !isAuthenticated) router.push("/login");
+  }, [initialized, isAuthenticated, router]);
 
   const cartItemsPayload = () =>
     items.map((item) => ({
@@ -112,7 +116,7 @@ export default function CartPage() {
     }
   };
 
-  if (!isAuthenticated) return null;
+  if (!isAuthenticated) return <div className="min-h-svh" />;
 
   const total = getTotal();
   const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);
@@ -121,223 +125,89 @@ export default function CartPage() {
 
   if (items.length === 0) {
     return (
-      <div className="flex min-h-[calc(100dvh-8rem)] items-center justify-center bg-page px-5">
-        <div className="text-center">
-          <img src="/illustrations/empty-cart.svg" alt="" className="mx-auto mb-6 h-44 w-auto" />
-          <h2 className="mb-1 text-2xl font-semibold text-ink">Your cart is empty</h2>
-          <p className="mb-6 text-body">Add products to get started</p>
-          <Link
-            href="/products"
-            className="inline-flex items-center gap-2 rounded-full bg-brand-500 px-6 py-3 font-medium text-white transition-colors hover:bg-brand-600 focus:outline-none focus:ring focus:ring-brand-300"
-          >
-            Browse Products
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-        </div>
-      </div>
+      <Band className="flex min-h-[80svh] flex-col justify-center pb-20">
+        <Title>Nothing in your cart.</Title>
+        <div className="mt-8"><Link href="/products" className={btn({ tone: "white", size: "lg" })}>Browse products</Link></div>
+      </Band>
     );
   }
 
   return (
-    <div className="min-h-screen bg-page">
-      <div className="mx-auto max-w-7xl px-5 py-10 sm:px-16">
-        {/* Header */}
-        <div className="mb-8 flex items-end justify-between">
-          <div>
-            <p className="mb-2 text-sm font-semibold uppercase tracking-widest text-accent-link">Checkout</p>
-            <h1 className="text-3xl font-semibold text-ink sm:text-4xl">Cart</h1>
-            <p className="mt-1 text-body">{totalItems} {totalItems === 1 ? "item" : "items"}</p>
-          </div>
-          <button
-            onClick={clearCart}
-            className="text-sm font-medium text-body transition-colors hover:text-err"
-          >
-            Clear all
-          </button>
+    <div className={cn("grid grid-cols-1 items-start gap-x-[5vw] gap-y-10 pb-20 pt-8 sm:pt-14 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]", gutter)}>
+      <div>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <Title className="text-ink">Your cart</Title>
+          <button type="button" onClick={clearCart} className={btn({ tone: "quiet", size: "sm" })}>Empty it</button>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-3">
-          {/* Items */}
-          <div className="space-y-3 lg:col-span-2">
-            {items.map((item, index) => {
-              const price = item.tier?.price || item.product?.price || 0;
-              const itemTotal = price * item.quantity;
-
-              return (
-                <div
-                  key={`${item.productId}-${item.tierId || "none"}-${index}`}
-                  className="flex gap-4 rounded-3xl border border-line bg-surface p-4"
-                >
-                  {/* Cover */}
-                  <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl bg-brand-soft">
-                    {item.product?.cover_image ? (
-                      <SafeImage
-                        src={item.product.cover_image}
-                        alt={item.product.title}
-                        fill
-                        className="object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full items-center justify-center">
-                        <Package className="h-6 w-6 text-brand-300" />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Info */}
-                  <div className="flex min-w-0 flex-1 flex-col justify-between">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-strong">{item.product?.title || "Product"}</p>
-                        {item.tier && (
-                          <p className="text-sm text-body">{item.tier.name}</p>
-                        )}
-                      </div>
-                      <p className="shrink-0 font-semibold text-accent-link">
-                        ₦{price.toLocaleString()}
-                      </p>
+        <ul className="mt-8 border-t-2 border-line-strong">
+          {items.map((item) => {
+            const price = Number(item.tier?.price || item.product?.price || 0);
+            const title = item.product?.title || "Product";
+            const shape = shapeOf(item.product?.product_type);
+            return (
+              <li key={`${item.productId}-${item.tierId || "none"}`} className="flex gap-4 border-b-2 border-line-strong py-6 sm:gap-7">
+                <div className={cn(o.slot, "h-28 w-24 shrink-0 sm:h-36 sm:w-32")} aria-hidden="true">
+                  <Flat art={{ title, cover: getImageUrl(item.product?.cover_image) || null }} shape={shape} />
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <p className="line-clamp-2 text-xl font-bold leading-tight tracking-tight text-ink sm:text-2xl">{title}</p>
+                  <p className="mt-1 text-body">{item.tier ? `${item.tier.name}, ` : ""}{naira(price)} each</p>
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-4">
+                    <div className="flex items-center gap-1">
+                      <button type="button" aria-label={`One fewer of ${title}`} onClick={() => updateQuantity(item.productId, item.tierId, item.quantity - 1)} className={btn({ tone: "soft", size: "icon" })}>
+                        {item.quantity === 1 ? <Trash2 /> : <Minus />}
+                      </button>
+                      <span className="w-10 text-center text-xl font-extrabold tabular-nums text-ink">{item.quantity}</span>
+                      <button type="button" aria-label={`One more of ${title}`} onClick={() => updateQuantity(item.productId, item.tierId, item.quantity + 1)} className={btn({ tone: "soft", size: "icon" })}><Plus /></button>
                     </div>
-
-                    <div className="mt-2 flex items-center justify-between">
-                      {/* Quantity */}
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => updateQuantity(item.productId, item.tierId, item.quantity - 1)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full border border-line-strong text-body transition-colors hover:border-brand-500 hover:text-accent-link"
-                        >
-                          <Minus className="h-3 w-3" />
-                        </button>
-                        <span className="w-6 text-center text-sm font-medium">{item.quantity}</span>
-                        <button
-                          onClick={() => updateQuantity(item.productId, item.tierId, item.quantity + 1)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full border border-line-strong text-body transition-colors hover:border-brand-500 hover:text-accent-link"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-4">
-                        <p className="font-semibold text-ink">₦{itemTotal.toLocaleString()}</p>
-                        <button
-                          onClick={() => removeItem(item.productId, item.tierId)}
-                          className="text-faint transition-colors hover:text-err"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
+                    <p className="text-2xl font-extrabold tracking-tight tabular-nums text-ink">{naira(price * item.quantity)}</p>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-
-          {/* Order summary */}
-          <div className="lg:col-span-1">
-            <div className="sticky top-20 space-y-4 rounded-3xl border border-line bg-surface p-6">
-              <h2 className="text-xl font-semibold text-ink">Order Summary</h2>
-
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-body">Subtotal ({totalItems} {totalItems === 1 ? "item" : "items"})</span>
-                  <span className="text-strong">₦{total.toLocaleString()}</span>
-                </div>
-                {appliedCoupon && (
-                  <div className="flex justify-between">
-                    <span className="text-body">
-                      {appliedCoupon.code} <span className="text-faint">({appliedCoupon.seller_name})</span>
-                    </span>
-                    <span className="font-medium text-ok">−₦{discount.toLocaleString()}</span>
-                  </div>
-                )}
-                <div className="flex justify-between">
-                  <span className="text-body">Processing fee</span>
-                  <span className="text-body">Calculated at checkout</span>
-                </div>
-              </div>
-
-              {/* Discount code */}
-              {appliedCoupon ? (
-                <div className="flex items-center justify-between rounded-2xl bg-ok-soft px-4 py-2.5 text-sm">
-                  <span className="flex items-center gap-1.5 font-medium text-ok">
-                    <Tag className="h-3.5 w-3.5" />
-                    {appliedCoupon.code} applied
-                  </span>
-                  <button
-                    onClick={() => setAppliedCoupon(null)}
-                    className="text-faint transition-colors hover:text-err"
-                    aria-label="Remove discount code"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              ) : (
-                <div className="flex gap-2">
-                  <input
-                    value={couponInput}
-                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                    onKeyDown={(e) => e.key === "Enter" && applyCoupon()}
-                    placeholder="Discount code"
-                    className="min-w-0 flex-1 rounded-full border border-line-strong bg-page px-4 py-2 text-sm uppercase text-ink placeholder:normal-case placeholder:text-faint focus:border-brand-500 focus:outline-none"
-                  />
-                  <button
-                    onClick={applyCoupon}
-                    disabled={applyingCoupon || !couponInput.trim()}
-                    className="shrink-0 rounded-full border border-brand-500 px-4 py-2 text-sm font-medium text-accent-link transition-colors hover:bg-brand-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {applyingCoupon ? <Loader2 className="h-4 w-4 animate-spin" /> : "Apply"}
-                  </button>
-                </div>
-              )}
-
-              <Separator />
-
-              <div className="flex justify-between font-semibold">
-                <span className="text-ink">Total</span>
-                <span className="text-accent-link">₦{finalTotal.toLocaleString()}</span>
-              </div>
-
-              {/* Payment method */}
-              <div className="flex items-center gap-2 rounded-2xl bg-brand-soft px-4 py-3">
-                <CreditCard className="h-4 w-4 shrink-0 text-accent-link" />
-                <span className="text-xs text-body">Flutterwave · Secure checkout</span>
-              </div>
-
-              {/* Trust */}
-              <div className="flex justify-around text-xs text-body">
-                <span className="flex items-center gap-1"><Shield className="h-3 w-3 text-accent-link" />Secure</span>
-                <span className="flex items-center gap-1"><Zap className="h-3 w-3 text-accent-link" />Instant</span>
-                <span className="flex items-center gap-1"><Package className="h-3 w-3 text-accent-link" />Guaranteed</span>
-              </div>
-
-              <button
-                className="w-full rounded-full bg-brand-500 px-6 py-3.5 font-medium text-white transition-colors hover:bg-brand-600 focus:outline-none focus:ring focus:ring-brand-300 active:bg-brand-700 disabled:opacity-60"
-                onClick={handleCheckout}
-                disabled={processing}
-              >
-                {processing ? (
-                  <span className="flex items-center justify-center gap-2">
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                    Processing...
-                  </span>
-                ) : (
-                  <span className="flex items-center justify-center gap-1.5">
-                    Pay now
-                    <ArrowRight className="h-4 w-4" />
-                  </span>
-                )}
-              </button>
-
-              <Link
-                href="/products"
-                className="block w-full rounded-full border border-brand-500 px-6 py-2.5 text-center text-sm font-medium text-accent-link transition-colors hover:bg-brand-500 hover:text-white"
-              >
-                Continue shopping
-              </Link>
-            </div>
-          </div>
-        </div>
+              </li>
+            );
+          })}
+        </ul>
+        <Link href="/products" className={cn(btn({ tone: "quiet" }), "-ml-6 mt-5")}>Keep shopping</Link>
       </div>
+
+      <aside className="rounded-[28px] bg-brand-950 p-6 text-white sm:p-9 lg:sticky lg:top-28">
+        <p className="text-lg text-brand-200">Total</p>
+        <p className="mt-1 text-[clamp(3rem,5.2vw,5rem)] font-extrabold leading-[0.95] tracking-[-0.05em] tabular-nums">{naira(finalTotal)}</p>
+
+        <dl className="mt-7 space-y-3 text-lg">
+          <div className="flex justify-between gap-4"><dt className="text-brand-200">{totalItems} {totalItems === 1 ? "item" : "items"}</dt><dd className="font-bold tabular-nums">{naira(total)}</dd></div>
+          {appliedCoupon && (
+            <div className="flex justify-between gap-4">
+              <dt className="text-brand-200">
+                {appliedCoupon.code}, from {appliedCoupon.seller_name}
+                <button type="button" onClick={() => setAppliedCoupon(null)} aria-label={`Remove ${appliedCoupon.code}`} className="-my-2 ml-1 inline-grid size-9 place-items-center rounded-full align-middle hover:bg-white/15"><X className="size-4" /></button>
+              </dt>
+              <dd className="shrink-0 font-bold tabular-nums">−{naira(discount)}</dd>
+            </div>
+          )}
+          <div className="flex justify-between gap-4"><dt className="text-brand-200">Processing fee</dt><dd className="text-right">Shown at payment</dd></div>
+        </dl>
+
+        {!appliedCoupon && (
+          <div className="mt-7 flex gap-2">
+            <label htmlFor="coupon" className="sr-only">Discount code</label>
+            <input
+              id="coupon" value={couponInput} onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+              onKeyDown={(e) => e.key === "Enter" && applyCoupon()} placeholder="Discount code"
+              className="h-13 min-w-0 flex-1 rounded-full bg-white/12 px-6 text-base font-bold uppercase text-white outline-none placeholder:font-medium placeholder:normal-case placeholder:text-brand-200 focus-visible:ring-2 focus-visible:ring-white"
+            />
+            <button type="button" onClick={applyCoupon} disabled={applyingCoupon || !couponInput.trim()} className={btn({ tone: "line" })}>
+              <Busy on={applyingCoupon} label="Checking">Apply</Busy>
+            </button>
+          </div>
+        )}
+
+        <button type="button" onClick={handleCheckout} disabled={processing} className={cn(btn({ tone: "white", size: "lg" }), "mt-7 w-full")}>
+          <Busy on={processing} label="Opening payment">Pay {naira(finalTotal)}</Busy>
+        </button>
+        <p className="mt-4 text-brand-200">You pay on Flutterwave&apos;s secure page, then come straight back here.</p>
+      </aside>
     </div>
   );
 }
