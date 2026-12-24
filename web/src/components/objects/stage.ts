@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { bookFront, bookPage, discFace, loadImage, sleeveFront, softShadow, ticketFront } from "./art";
-import { makeBook, makeDisc, makeTicket, type Model } from "./models";
+import { bookFront, bookPage, cardFront, discFace, loadImage, sleeveFront, softShadow, ticketFront } from "./art";
+import { makeBook, makeCard, makeDisc, makeTicket, type Model } from "./models";
 import type { Art, Kind } from "./types";
 
 /**
@@ -40,11 +40,20 @@ const POSES: Record<Kind, Record<SlotName, (p: number) => Pose>> = {
     main: (p) => ({ yaw: -0.46 + p * 1.3, pitch: 0.1, roll: -0.05, act: smooth((0.75 - p) / 0.7) }),
     sell: (p) => ({ yaw: -0.5 + p, pitch: 0.08, roll: -0.06, act: 0.7 }),
   },
+  card: {
+    hero: (p) => ({ yaw: -0.42 + p * 0.5, pitch: 0.1, roll: -0.08, act: 0 }),
+    main: (p) => ({ yaw: -0.42 + p * 1.1, pitch: 0.06, roll: 0.05, act: 0 }),
+    sell: (p) => ({ yaw: 0.3 + p, pitch: 0.06, roll: 0, act: 0 }),
+  },
 };
 /** Only the hero overlaps its objects, so only there do they stand apart. */
-const DEPTH: Record<Kind, number> = { ticket: 0.9, book: -0.5, disc: -1 };
+const DEPTH: Record<Kind, number> = { ticket: 0.9, book: -0.5, disc: -1, card: 0 };
 /** How much wider than its closed size each object gets, so it stays in its slot. */
-const ROOM: Record<Kind, number> = { ticket: 1.12, book: 1.45, disc: 1.55 };
+const ROOM: Record<Kind, number> = { ticket: 1.12, book: 1.45, disc: 1.55, card: 1.15 };
+const MAKE: Record<Kind, () => Model> = { ticket: makeTicket, book: makeBook, disc: makeDisc, card: makeCard };
+
+/** What an object wears in the shop, and in the seller's try-on if there is one. */
+export interface Looks { shop: Art; sell?: Art }
 
 class Actor {
   slots: Slot[] = [];
@@ -70,12 +79,14 @@ async function paint(kind: Kind, art: Art): Promise<() => THREE.Texture[]> {
   const img = await loadImage(art.cover);
   if (kind === "ticket") return () => [ticketFront(art, img)];
   if (kind === "book") return () => [bookFront(art, img), bookPage(art)];
+  if (kind === "card") return () => [cardFront(art, img)];
   return () => [sleeveFront(art, img), discFace(art, img)];
 }
 
 export interface StageOptions {
   canvas: HTMLCanvasElement;
   root: HTMLElement;
+  kinds: Kind[];
   /** Skip the speed check, for testing on machines with no graphics card. */
   force: boolean;
   calm: boolean;
@@ -87,7 +98,8 @@ export class Stage {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 1, 60);
-  private actors: Record<Kind, Actor>;
+  private actors: Partial<Record<Kind, Actor>> = {};
+  private cast: Actor[];
   private env: THREE.Texture;
   private raf = 0;
   private last = 0;
@@ -142,13 +154,9 @@ export class Stage {
       this.scene.add(wall);
     }
 
-    this.actors = {
-      ticket: new Actor("ticket", makeTicket(), 0),
-      book: new Actor("book", makeBook(), 2.1),
-      disc: new Actor("disc", makeDisc(), 4.2),
-    };
+    this.cast = o.kinds.map((k, i) => (this.actors[k] = new Actor(k, MAKE[k](), i * 2.1)));
     const blob = this.level === 1 ? softShadow() : null;
-    for (const a of Object.values(this.actors)) {
+    for (const a of this.cast) {
       a.mover.visible = false;
       a.mover.traverse((m) => {
         if (!(m instanceof THREE.Mesh) || m.material instanceof THREE.MeshBasicMaterial) return;
@@ -184,12 +192,11 @@ export class Stage {
   }
 
   /** Paint everyone's first outfit, then take over from the flat pictures. */
-  async start(shop: Record<Kind, Art>, sell: Record<Kind, Art>) {
+  async start(looks: Partial<Record<Kind, Looks>>) {
     await document.fonts.load(`800 40px ${getComputedStyle(document.body).fontFamily}`).catch(() => {});
-    const kinds = Object.keys(this.actors) as Kind[];
-    await Promise.all(kinds.map(async (k) => {
-      const a = this.actors[k];
-      [a.looks.shop, a.looks.sell] = await Promise.all([paint(k, shop[k]), paint(k, sell[k])]);
+    await Promise.all(this.cast.map(async (a) => {
+      const { shop, sell } = looks[a.kind]!;
+      [a.looks.shop, a.looks.sell] = await Promise.all([paint(a.kind, shop), sell && paint(a.kind, sell)]);
     }));
     if (this.dead) return;
     this.measure();
@@ -200,6 +207,7 @@ export class Stage {
   /** Change what an object wears; it turns around once and comes back dressed. */
   async wear(kind: Kind, where: "shop" | "sell", art: Art) {
     const a = this.actors[kind];
+    if (!a) return;
     const id = ++a.request;
     const look = await paint(kind, art);
     if (this.dead || id !== a.request) return;
@@ -211,9 +219,10 @@ export class Stage {
     a.spin = 0;
   }
 
-  hold(kind: Kind, held: boolean) { this.actors[kind].held = held; }
+  hold(kind: Kind, held: boolean) { const a = this.actors[kind]; if (a) a.held = held; }
   turn(kind: Kind, dx: number) {
     const a = this.actors[kind];
+    if (!a) return;
     a.drag += dx * 0.011;
     a.push = dx * 0.011;
   }
@@ -230,13 +239,13 @@ export class Stage {
       this.camera.updateProjectionMatrix();
       this.resize();
     }
-    for (const a of Object.values(this.actors)) a.slots = [];
+    for (const a of this.cast) a.slots = [];
     this.o.root.querySelectorAll<HTMLElement>("[data-slot3d]").forEach((el) => {
       const [kind, name] = el.dataset.slot3d!.split(":") as [Kind, SlotName];
       const r = el.getBoundingClientRect();
-      this.actors[kind].slots.push({ name, el, x: r.left + r.width / 2, y: r.top + scrollY + r.height / 2, w: r.width, h: r.height });
+      this.actors[kind]?.slots.push({ name, el, x: r.left + r.width / 2, y: r.top + scrollY + r.height / 2, w: r.width, h: r.height });
     });
-    for (const a of Object.values(this.actors)) a.slots.sort((p, q) => p.y - q.y);
+    for (const a of this.cast) a.slots.sort((p, q) => p.y - q.y);
   }
 
   private resize() {
@@ -258,7 +267,7 @@ export class Stage {
     this.pointer.sy += (this.pointer.y - this.pointer.sy) * Math.min(1, dt * 5);
 
     let any = false;
-    for (const a of Object.values(this.actors)) any = this.place(a, mid, now / 1000, dt, calm) || any;
+    for (const a of this.cast) any = this.place(a, mid, now / 1000, dt, calm) || any;
 
     if (any || !this.blank) this.renderer.render(this.scene, this.camera);
     this.blank = !any;

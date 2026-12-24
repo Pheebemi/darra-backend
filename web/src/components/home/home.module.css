@@ -1,0 +1,101 @@
+/* The home page. Plain CSS rather than utilities for the parts that are
+   drawn (tickets, books, record sleeves) or sized from their container. */
+
+.page { overflow-x: clip; }
+
+/* ── Bands ─────────────────────────────────────────────────────────────── */
+.band { position: relative; padding-inline: max(5vw, 20px); }
+.front { position: relative; z-index: 20; }
+.hero { background: radial-gradient(90% 80% at 72% 42%, #5465FF, #363AF5); color: #fff; }
+.events { background: var(--page); color: var(--ink); --soft: var(--text-body); --rule: color-mix(in srgb, var(--ink) 16%, transparent); --mark: var(--accent-link); }
+.books { background: #161750; color: #fff; --soft: #C2D4FF; --rule: rgb(255 255 255 / .18); --mark: #9CB6FF; }
+.music { background: #5465FF; color: #fff; --soft: #fff; --rule: rgb(255 255 255 / .34); --mark: #fff; }
+.shelf { background: var(--surface); color: var(--ink); }
+.sell { background: #363AF5; color: #fff; }
+
+/* ── Hero ──────────────────────────────────────────────────────────────── */
+.hero { margin-top: -6rem; min-height: 100svh; display: flex; flex-direction: column; justify-content: space-between; padding-block: 104px 40px; }
+.hero h1 {
+  font-size: clamp(3.5rem, min(11.6vw, 22svh), 14rem);
+  font-weight: 800; line-height: .88; letter-spacing: -.055em; margin-left: -.045em;
+}
+.hero h1 span { display: block; }
+.cluster { position: absolute; inset: 0; }
+.cluster > * { position: absolute; }
+.heroTicket { left: 56%; top: 15%; width: 23%; height: 72%; }
+.heroBook { left: 77%; top: 12%; width: 20%; height: 46%; }
+.heroDisc { left: 73%; top: 58%; width: 25%; height: 32%; }
+
+/* ── One category ──────────────────────────────────────────────────────── */
+.category {
+  min-height: 100svh; padding-block: 112px 72px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center; column-gap: 5vw;
+}
+.category h2 { font-size: clamp(4.25rem, min(15vw, 30svh), 16rem); font-weight: 800; line-height: .82; letter-spacing: -.06em; margin-left: -.045em; white-space: nowrap; }
+.flip .slotBox { order: -1; }
+.slotBox { height: min(76svh, 760px); display: flex; flex-direction: column; }
+.slotBox > :first-child { flex: 1; min-height: 0; }
+.list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.list li { border-bottom: 1px solid var(--rule); }
+.list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 20px; padding-block: 16px; }
+.list a > :nth-child(1) { font-size: 1.25rem; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; }
+.list a > :nth-child(2) { font-weight: 700; font-variant-numeric: tabular-nums; }
+.list a > :nth-child(3) { grid-column: 1 / -1; color: var(--soft); font-size: .9375rem; }
+.list a::before { content: ""; position: absolute; }
+.list li { position: relative; transition: padding .3s cubic-bezier(.2, .8, .2, 1); }
+.list li::before {
+  content: ""; position: absolute; left: 0; top: 23px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--mark); transform: scale(0); transition: transform .3s cubic-bezier(.2, .8, .2, 1);
+}
+.list li[data-on] { padding-left: 24px; }
+.list li[data-on]::before { transform: none; }
+
+/* Hovering a row picks the product; touch screens get buttons for it. */
+.picker { display: none; }
+@media (hover: none) { .picker { display: flex; } }
+
+/* ── Buttons ───────────────────────────────────────────────────────────── */
+.solid, .line {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 56px; padding-inline: 28px; border-radius: 999px;
+  font-size: 1.0625rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+  transition: transform .25s cubic-bezier(.2, .8, .2, 1), background-color .2s;
+}
+.solid { background: #fff; color: #060E53; }
+.solid:hover { background: #DDE8FF; }
+.line { box-shadow: inset 0 0 0 2px currentColor; }
+.line:hover { background: rgb(255 255 255 / .14); }
+.solid:active, .line:active { transform: scale(.97); }
+.solid:focus-visible, .line:focus-visible, .solid:focus-within { outline: 3px solid #9CB6FF; outline-offset: 3px; }
+
+/* ── Sell ──────────────────────────────────────────────────────────────── */
+.sell { min-height: 100svh; padding-block: 104px 56px; display: grid; align-content: center; gap: clamp(20px, 4svh, 40px); }
+.sell h2 { font-size: clamp(3.25rem, min(9.5vw, 18svh), 10rem); font-weight: 800; line-height: .9; letter-spacing: -.055em; }
+.trio { display: grid; grid-template-columns: 26fr 32fr 42fr; height: min(47svh, 480px); gap: 2vw; }
+
+@media (max-width: 767px), (max-width: 1100px) and (orientation: portrait) {
+  .hero { padding-block: 88px 20px; }
+  .hero h1 { font-size: clamp(3.4rem, 18.4vw, 10rem); }
+  /* In the flow here, so the objects can never climb over the headline. */
+  .cluster { position: relative; inset: auto; flex: 1; min-height: 200px; margin-top: 10px; }
+  .heroTicket { left: 25%; top: 0; width: 48%; height: 97%; }
+  .heroBook { left: 0; top: 2%; width: 40%; height: 54%; }
+  .heroDisc { left: 48%; top: 50%; width: 52%; height: 46%; }
+}
+
+@media (max-width: 767px) {
+  .category { grid-template-columns: minmax(0, 1fr); align-content: start; row-gap: 8px; padding-block: 88px 56px; }
+  .slotBox { order: -1; height: 54svh; }
+  /* Without the picker under it, keep the object clear of the big title. */
+  .slotBox:not(:has(.picker)) { padding-bottom: 60px; }
+  .category h2 { font-size: clamp(4rem, 25vw, 10rem); margin-top: -.34em; }
+  .trio { height: 56svh; gap: 16px 8px; grid-template: 58fr 42fr / 46fr 54fr; }
+  .trio > :first-child { grid-row: 1 / 3; }
+  .solid, .line { min-height: 52px; padding-inline: 18px; font-size: 1rem; }
+  .sell { padding-bottom: 104px; gap: 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page *, .page *::before { transition: none !important; }
+}

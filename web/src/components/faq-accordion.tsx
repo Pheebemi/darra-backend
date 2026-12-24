@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { Plus } from "lucide-react";
 
 export type FaqItem = {
   q: string;
@@ -17,42 +17,33 @@ export function FaqAccordion({ sections }: { sections: FaqSection[] }) {
   const [openId, setOpenId] = useState<string | null>(null);
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-14 sm:space-y-20">
       {sections.map((section) => (
-        <div key={section.title}>
-          <h2 className="mb-3 text-lg font-semibold text-ink">{section.title}</h2>
-          <div className="space-y-2.5">
+        <section key={section.title} className="grid grid-cols-1 gap-x-[5vw] gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+          <h2 className="text-3xl font-extrabold leading-none tracking-[-0.04em] text-ink sm:text-4xl">{section.title}</h2>
+          <div className="border-t-2 border-line-strong">
             {section.items.map((item) => {
               const id = `${section.title}-${item.q}`;
               const isOpen = openId === id;
               return (
-                <div
-                  key={id}
-                  className="overflow-hidden rounded-xl border border-line bg-surface shadow-sm"
-                >
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenId(isOpen ? null : id)}
-                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-medium text-ink transition-colors hover:bg-brand-soft"
-                  >
-                    <span>{item.q}</span>
-                    <ChevronDown
-                      className={`h-4 w-4 shrink-0 text-accent-link transition-transform ${
-                        isOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                  {isOpen && (
-                    <div className="px-5 pb-4 text-sm leading-relaxed text-body">
-                      {item.a}
-                    </div>
-                  )}
+                <div key={id} className="border-b-2 border-line-strong">
+                  <h3>
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenId(isOpen ? null : id)}
+                      className="flex w-full items-center justify-between gap-5 py-5 text-left text-xl font-bold leading-snug tracking-tight text-ink transition-colors hover:text-accent-link sm:text-2xl"
+                    >
+                      {item.q}
+                      <Plus className={`size-7 shrink-0 text-accent-link transition-transform duration-300 ${isOpen ? "rotate-45" : ""}`} />
+                    </button>
+                  </h3>
+                  {isOpen && <p className="max-w-[62ch] pb-7 text-lg leading-relaxed text-body">{item.a}</p>}
                 </div>
               );
             })}
           </div>
-        </div>
+        </section>
       ))}
     </div>
   );

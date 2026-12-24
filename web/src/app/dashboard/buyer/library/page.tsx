@@ -1,30 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { SafeImage } from "@/components/safe-image";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  QrCode,
-  Download,
-  CheckCircle2,
-  XCircle,
-  Package,
-  ShoppingBag,
-  Shield,
-} from "lucide-react";
+import Link from "next/link";
+import { Download, QrCode, ShoppingBag } from "lucide-react";
 import { toast } from "sonner";
-import { getImageUrl } from "@/lib/utils";
+import { DashboardPage, Filters, Loading, Status } from "@/components/dashboard/dashboard-layout";
+import { Busy, Empty, H2, btn } from "@/components/kit";
+import { Stand, shelves } from "@/components/objects/shelf";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useAuth } from "@/lib/auth/auth-context";
+import { day, shapeOf } from "@/lib/product";
+import { cn, getImageUrl } from "@/lib/utils";
 
 interface EventTicket {
   id: number;
@@ -55,15 +40,49 @@ interface LibraryItem {
   event_tickets?: EventTicket[];
 }
 
-const fmtDate = (s: string) =>
-  new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+type Filter = "all" | "products" | "access";
+
+/** One ticket: its real QR code in the list, and the full ticket when opened. */
+function TicketRow({ title, ticket }: { title: string; ticket: EventTicket }) {
+  const qr = getImageUrl(ticket.qr_code_url);
+  const full = getImageUrl(ticket.ticket_png_url);
+  return (
+    <li className="flex gap-4 rounded-[28px] bg-surface p-4 sm:gap-6 sm:p-5">
+      <span className={cn("grid size-28 shrink-0 place-items-center rounded-2xl bg-white p-2 sm:size-36", ticket.is_used && "opacity-40")}>
+        {qr ? <img src={qr} alt={`QR code for ${title}`} className="h-full w-full object-contain" /> : <QrCode className="size-14 text-[#4B5563]" />}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col items-start">
+        <Status tone={ticket.is_used ? "plain" : "good"}>{ticket.is_used ? "Used" : "Ready to use"}</Status>
+        <p className="mt-2 line-clamp-2 text-xl font-bold leading-tight tracking-tight text-ink sm:text-2xl">{title}</p>
+        <p className="mt-1 text-body">Bought {day(ticket.created_at)}</p>
+        <Dialog>
+          <DialogTrigger asChild>
+            <button type="button" className={cn(btn({ size: "sm" }), "mt-4")}>Open ticket</button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{title}</DialogTitle>
+              <DialogDescription>{ticket.is_used ? "This ticket has already been scanned." : "Show this at the gate. Turn your screen brightness up."}</DialogDescription>
+            </DialogHeader>
+            {full || qr
+              ? <img src={full || qr} alt="Your ticket" className={cn("mx-auto h-auto rounded-2xl bg-white", full ? "w-full" : "w-64 p-3")} />
+              : <p className="rounded-2xl bg-warn-soft p-5 font-bold text-warn">Your ticket picture is still being made. Come back in a minute.</p>}
+            <p className="text-center font-mono text-sm text-body [overflow-wrap:anywhere]">{ticket.ticket_id}</p>
+            {(full || qr) && (
+              <a href={full || qr} target="_blank" rel="noopener noreferrer" className={btn({ tone: "soft" })}><Download /> Open to save</a>
+            )}
+          </DialogContent>
+        </Dialog>
+      </div>
+    </li>
+  );
+}
 
 export default function BuyerLibraryPage() {
-  const { isAuthenticated, initialized } = useAuth();
-  const router = useRouter();
+  const { isAuthenticated } = useAuth();
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<"all" | "products" | "access">("all");
+  const [filter, setFilter] = useState<Filter>("all");
   const [downloading, setDownloading] = useState<number | null>(null);
 
   const handleDownload = async (url: string, filename: string, id: number) => {
@@ -78,7 +97,9 @@ export default function BuyerLibraryPage() {
       const blob = await res.blob();
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = filename;
+      // The server knows the real file name, extension included.
+      const named = res.headers.get("Content-Disposition")?.match(/filename="?([^";]+)"?/)?.[1];
+      link.download = named || filename;
       link.click();
       URL.revokeObjectURL(link.href);
     } catch {
@@ -87,11 +108,6 @@ export default function BuyerLibraryPage() {
       setDownloading(null);
     }
   };
-
-
-  useEffect(() => {
-    if (initialized && !isAuthenticated) router.push("/login");
-  }, [isAuthenticated, initialized, router]);
 
   useEffect(() => {
     if (isAuthenticated) fetchLibrary();
@@ -111,255 +127,65 @@ export default function BuyerLibraryPage() {
     }
   };
 
-  if (!initialized || !isAuthenticated) {
-    return (
-      <DashboardLayout>
-        <div className="flex h-full items-center justify-center">
-          <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        </div>
-      </DashboardLayout>
-    );
-  }
-
   const accessItems = items.filter((i) => i.product.product_type === "event" && i.event_tickets?.length);
   const downloadItems = items.filter((i) => i.product.product_type !== "event" || !i.event_tickets?.length);
-
-  const displayed =
-    filter === "access" ? accessItems :
-    filter === "products" ? downloadItems :
-    items;
+  const ticketCount = accessItems.reduce((n, i) => n + (i.event_tickets?.length ?? 0), 0);
+  const both = accessItems.length > 0 && downloadItems.length > 0;
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-5xl space-y-6 p-6 sm:p-8">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Purchases</p>
-            <h1 className="text-2xl font-semibold text-ink sm:text-3xl">My Library</h1>
-            <p className="mt-1 text-sm text-body">
-              {items.length} {items.length === 1 ? "item" : "items"} purchased
-            </p>
-          </div>
-          <Button asChild>
-            <a href="/products">
-              <ShoppingBag className="mr-1.5 h-3.5 w-3.5" />
-              Browse
-            </a>
-          </Button>
-        </div>
+    <DashboardPage
+      role="buyer" title="My library"
+      actions={<Link href="/products" className={btn({ tone: "soft", size: "lg" })}><ShoppingBag /> Browse</Link>}
+    >
+      {loading ? <Loading /> : items.length === 0 ? (
+        <Empty title="Nothing here yet." action={<Link href="/products" className={btn()}>Find something</Link>}>
+          Everything you buy lands here, ready to download or show at the gate.
+        </Empty>
+      ) : (
+        <>
+          {both && (
+            <div className="mb-10">
+              <Filters label="Show" value={filter} onChange={setFilter} options={[
+                { id: "all", label: "Everything" },
+                { id: "access", label: `Tickets (${ticketCount})` },
+                { id: "products", label: `Downloads (${downloadItems.length})` },
+              ]} />
+            </div>
+          )}
 
-        {/* Filter tabs */}
-        {!loading && items.length > 0 && (
-          <div className="flex w-fit gap-1 rounded-full border border-line-strong bg-surface p-1">
-            {([
-              { key: "all", label: `All (${items.length})` },
-              { key: "products", label: `Downloads (${downloadItems.length})` },
-              { key: "access", label: `QR Access (${accessItems.length})` },
-            ] as const).map(({ key, label }) => (
-              <button
-                key={key}
-                onClick={() => setFilter(key)}
-                className={`rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${
-                  filter === key
-                    ? "bg-brand-500 text-white"
-                    : "text-body hover:text-accent-link"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
+          {accessItems.length > 0 && filter !== "products" && (
+            <section className="mb-16">
+              <H2 className="mb-6">Tickets</H2>
+              <ul className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                {accessItems.flatMap((item) => item.event_tickets!.map((t) => <TicketRow key={t.id} title={item.product.title} ticket={t} />))}
+              </ul>
+            </section>
+          )}
 
-        {/* Content */}
-        {loading ? (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <Skeleton key={i} className="h-52 w-full rounded-3xl" />
-            ))}
-          </div>
-        ) : items.length === 0 ? (
-          <div className="flex flex-col items-center rounded-3xl border border-dashed border-brand-200 bg-surface py-16 text-center">
-            <img src="/illustrations/no-data.svg" alt="" className="mb-6 h-28 w-auto" />
-            <p className="font-medium text-ink">Library is empty</p>
-            <p className="mt-1 text-xs text-body">Products you purchase will appear here</p>
-            <Button size="sm" className="mt-5" asChild>
-              <a href="/products">
-                <ShoppingBag className="mr-1.5 h-3.5 w-3.5" />Browse Products
-              </a>
-            </Button>
-          </div>
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {/* Download products */}
-            {(filter === "all" || filter === "products") && downloadItems.map((item) => (
-              <div key={item.id} className="rounded-3xl border border-line bg-surface overflow-hidden flex flex-col">
-                <div className="relative h-36 shrink-0 bg-brand-soft">
-                  {item.product.cover_image_url ? (
-                    <SafeImage
-                      src={getImageUrl(item.product.cover_image_url)}
-                      alt={item.product.title}
-                      fill
-                      className="object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full items-center justify-center">
-                      <Package className="h-8 w-8 text-muted-foreground/30" />
-                    </div>
-                  )}
-                </div>
-                <div className="flex flex-1 flex-col p-3">
-                  <p className="text-sm font-medium line-clamp-1">{item.product.title}</p>
-                  {item.product.description && (
-                    <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">{item.product.description}</p>
-                  )}
-                  <p className="mt-1.5 text-[11px] text-muted-foreground">
-                    Purchased {fmtDate(item.added_at)}
-                  </p>
-                  <div className="mt-auto pt-3">
-                    {(item.product.has_file ?? Boolean(item.product.file_url)) ? (
-                      <Button
-                        size="sm" variant="outline" className="w-full h-8 text-xs"
-                        disabled={downloading === item.id}
+          {downloadItems.length > 0 && filter !== "access" && (
+            <section>
+              <H2 className="mb-9">Downloads</H2>
+              <ul className={shelves}>
+                {downloadItems.map((item) => {
+                  const hasFile = item.product.has_file ?? Boolean(item.product.file_url);
+                  return (
+                    <Stand key={item.id} art={{ title: item.product.title, cover: getImageUrl(item.product.cover_image_url) || null }} shape={item.product.product_type === "event" ? "card" : shapeOf(item.product.product_type)}>
+                      <p className="mt-9 line-clamp-2 text-lg font-bold leading-tight tracking-tight text-ink">{item.product.title}</p>
+                      <p className="mb-4 mt-1 text-body">Bought {day(item.added_at)}</p>
+                      <button
+                        type="button" disabled={!hasFile || downloading === item.id} className={cn(btn({ size: "sm" }), "mt-auto self-start")}
                         onClick={() => handleDownload(`/api/payments/library/${item.id}/download`, item.product.title, item.id)}
                       >
-                        <Download className="mr-1.5 h-3.5 w-3.5" />
-                        {downloading === item.id ? "Downloading..." : "Download"}
-                      </Button>
-                    ) : (
-                      <Button size="sm" variant="outline" className="w-full h-8 text-xs" disabled>
-                        No file attached
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-
-            {/* QR access tickets */}
-            {(filter === "all" || filter === "access") && accessItems.map((item) =>
-              item.event_tickets?.map((ticket) => (
-                <div key={ticket.id} className="rounded-3xl border border-line bg-surface overflow-hidden flex flex-col">
-                  {/* QR preview */}
-                  <div className="relative flex h-36 shrink-0 items-center justify-center bg-brand-soft/60">
-                    {ticket.qr_code_url ? (
-                      <SafeImage
-                        src={getImageUrl(ticket.qr_code_url)}
-                        alt="QR Code"
-                        width={100}
-                        height={100}
-                        className="object-contain"
-                      />
-                    ) : (
-                      <QrCode className="h-12 w-12 text-muted-foreground/30" />
-                    )}
-                    {/* Status badge */}
-                    <div className="absolute top-2 right-2">
-                      <Badge
-                        className={`text-[10px] px-1.5 h-5 gap-1 ${
-                          ticket.is_used
-                            ? "bg-secondary text-secondary-foreground"
-                            : "bg-emerald-500 text-white hover:bg-emerald-500"
-                        }`}
-                      >
-                        {ticket.is_used
-                          ? <><XCircle className="h-2.5 w-2.5" />Used</>
-                          : <><CheckCircle2 className="h-2.5 w-2.5" />Valid</>
-                        }
-                      </Badge>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-1 flex-col p-3">
-                    <p className="text-sm font-medium line-clamp-1">{item.product.title}</p>
-                    <div className="mt-0.5 flex items-center gap-1">
-                      <Shield className="h-3 w-3 text-muted-foreground" />
-                      <span className="text-[11px] font-mono text-muted-foreground truncate">{ticket.ticket_id}</span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      Purchased {fmtDate(ticket.created_at)}
-                    </p>
-
-                    <div className="mt-auto pt-3">
-                      <Dialog>
-                        <DialogTrigger asChild>
-                          <Button size="sm" variant="outline" className="w-full h-8 text-xs">
-                            <QrCode className="mr-1.5 h-3.5 w-3.5" />View Ticket
-                          </Button>
-                        </DialogTrigger>
-                        <DialogContent className="max-w-sm">
-                          <DialogHeader>
-                            <DialogTitle className="text-base">{item.product.title}</DialogTitle>
-                          </DialogHeader>
-                          <div className="space-y-4">
-                            {/* Ticket image or QR */}
-                            <div className="rounded-2xl border border-line bg-brand-soft/50 flex items-center justify-center p-4">
-                              {ticket.ticket_png_url ? (
-                                <SafeImage
-                                  src={getImageUrl(ticket.ticket_png_url)}
-                                  alt="Ticket"
-                                  width={320}
-                                  height={200}
-                                  className="w-full h-auto object-contain rounded"
-                                />
-                              ) : ticket.qr_code_url ? (
-                                <SafeImage
-                                  src={getImageUrl(ticket.qr_code_url)}
-                                  alt="QR Code"
-                                  width={200}
-                                  height={200}
-                                  className="object-contain"
-                                />
-                              ) : (
-                                <QrCode className="h-24 w-24 text-muted-foreground/30" />
-                              )}
-                            </div>
-
-                            {/* Details */}
-                            <div className="divide-y text-sm">
-                              <div className="flex justify-between py-2">
-                                <span className="text-muted-foreground">Ticket ID</span>
-                                <span className="font-mono text-xs">{ticket.ticket_id}</span>
-                              </div>
-                              <div className="flex justify-between py-2">
-                                <span className="text-muted-foreground">Status</span>
-                                <Badge
-                                  className={`text-[10px] px-1.5 h-5 ${
-                                    ticket.is_used
-                                      ? "bg-secondary text-secondary-foreground"
-                                      : "bg-emerald-500 text-white hover:bg-emerald-500"
-                                  }`}
-                                >
-                                  {ticket.is_used ? "Used" : "Valid"}
-                                </Badge>
-                              </div>
-                              <div className="flex justify-between py-2">
-                                <span className="text-muted-foreground">Purchased</span>
-                                <span>{fmtDate(ticket.created_at)}</span>
-                              </div>
-                            </div>
-
-                            {(ticket.ticket_png_url || ticket.qr_code_url) && (
-                              <Button
-                                size="sm" variant="outline" className="w-full h-8 text-xs"
-                                onClick={() => window.open(getImageUrl(ticket.ticket_png_url || ticket.qr_code_url!), '_blank')}
-                              >
-                                <Download className="mr-1.5 h-3.5 w-3.5" />
-                                Open &amp; Save Ticket
-                              </Button>
-                            )}
-                          </div>
-                        </DialogContent>
-                      </Dialog>
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-    </DashboardLayout>
+                        {hasFile ? <Busy on={downloading === item.id} label="Downloading"><Download /> Download</Busy> : "No file yet"}
+                      </button>
+                    </Stand>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
+    </DashboardPage>
   );
 }

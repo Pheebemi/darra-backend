@@ -1,11 +1,15 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth/auth-context";
+import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { Busy, btn } from "@/components/kit";
+import { AuthShell } from "@/components/site/auth-shell";
+import { Checks, PasswordField } from "@/components/site/password-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Eye, EyeOff, ShoppingBag, Store, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { useAuth } from "@/lib/auth/auth-context";
+import { cn } from "@/lib/utils";
 
 type UserType = "BUYER" | "SELLER";
 
@@ -43,8 +47,6 @@ export default function RegisterPage() {
   const [userType, setUserType] = useState<UserType>("BUYER");
   const [brandName, setBrandName] = useState("");
   const [brandSlug, setBrandSlug] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
   const [brandAvailable, setBrandAvailable] = useState<boolean | null>(null);
   const [checkingBrand, setCheckingBrand] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,235 +72,101 @@ export default function RegisterPage() {
     }, 500);
   }, [brandName]);
 
-  return (
-    <div className="flex min-h-[calc(100dvh-4rem)]">
+  const seller = userType === "SELLER";
 
-      {/* Left — brand */}
-      <div className="hidden flex-col justify-between bg-brand-950 p-12 lg:flex lg:w-1/2">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white">
-            <img src="/logo.svg" alt="Darra" className="h-8 w-auto" />
-          </div>
-          <span className="text-lg font-semibold text-white">Darra</span>
+  return (
+    <AuthShell title="Join Darra." lead={seller ? "Sell files and event tickets, and get paid to your Nigerian bank account." : "Buy eBooks, music and tickets, and keep them all in one library."}>
+      <div role="radiogroup" aria-label="Account type" className="mb-6 grid grid-cols-2 gap-1 rounded-full bg-brand-softer p-1">
+        {(["BUYER", "SELLER"] as UserType[]).map((type) => (
+          <button
+            key={type} type="button" role="radio" aria-checked={userType === type} onClick={() => setUserType(type)}
+            className={cn("min-h-12 rounded-full text-base font-bold transition-colors", userType === type ? "bg-brand-500 text-white" : "text-ink hover:text-accent-link")}
+          >
+            {type === "BUYER" ? "I want to buy" : "I want to sell"}
+          </button>
+        ))}
+      </div>
+
+      <form
+        className="space-y-5"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!email || !password || !confirmPassword || !fullName) {
+            toast.error("Please fill in all required fields"); return;
+          }
+          if (!passwordStrong) {
+            toast.error("Please choose a stronger password"); return;
+          }
+          if (password !== confirmPassword) {
+            toast.error("Passwords do not match"); return;
+          }
+          if (userType === "SELLER" && !brandName) {
+            toast.error("Please enter your brand name"); return;
+          }
+          if (userType === "SELLER" && brandAvailable === false) {
+            toast.error("That brand name is already taken"); return;
+          }
+          if (userType === "SELLER" && checkingBrand) {
+            toast.error("Please wait while we check your brand name"); return;
+          }
+          try {
+            await register({
+              email, password, full_name: fullName, user_type: userType,
+              brand_name: userType === "SELLER" ? brandName : undefined,
+              brand_slug: userType === "SELLER" && brandSlug ? brandSlug : undefined,
+            });
+          } catch (_) {}
+        }}
+      >
+        <div>
+          <Label htmlFor="fullName" className="mb-2">Full name</Label>
+          <Input id="fullName" autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} disabled={isLoading} />
         </div>
+        <div>
+          <Label htmlFor="email" className="mb-2">Email</Label>
+          <Input id="email" type="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={isLoading} />
+        </div>
+
+        {seller && (
+          <>
+            <div>
+              <Label htmlFor="brandName" className="mb-2">Store name</Label>
+              <div className="relative">
+                <Input
+                  id="brandName" value={brandName} onChange={(e) => setBrandName(e.target.value)} disabled={isLoading} aria-describedby="brand-note"
+                  className={cn("pr-12", brandAvailable === false && "border-err focus-visible:border-err", brandAvailable && "border-ok focus-visible:border-ok")}
+                />
+                <span className="absolute right-4 top-1/2 -translate-y-1/2 [&_svg]:size-5">
+                  {checkingBrand ? <Loader2 className="animate-spin text-body" /> : brandAvailable ? <CheckCircle2 className="text-ok" /> : brandAvailable === false && <XCircle className="text-err" />}
+                </span>
+              </div>
+              <p id="brand-note" aria-live="polite" className={cn("mt-2 text-[0.9375rem]", brandAvailable ? "text-ok" : brandAvailable === false ? "text-err" : "text-body")}>
+                {checkingBrand ? "Checking the name…" : brandAvailable ? "That name is free." : brandAvailable === false ? "Someone already has that name." : "What buyers will see on your store."}
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="brandSlug" className="mb-2">Store link <span className="font-normal text-body">(optional)</span></Label>
+              <div className="flex items-center rounded-2xl border-2 border-line-strong bg-surface focus-within:border-brand-500">
+                <span className="shrink-0 pl-4 text-body">darra.com.ng/store/</span>
+                <input id="brandSlug" placeholder="your-store" value={brandSlug} onChange={(e) => setBrandSlug(e.target.value)} disabled={isLoading} className="h-12 min-w-0 flex-1 bg-transparent pr-4 text-base outline-none disabled:opacity-50" />
+              </div>
+            </div>
+          </>
+        )}
 
         <div>
-          <h2 className="mb-3 text-4xl font-bold leading-tight text-white">
-            Join thousands of creators and learners
-          </h2>
-          <p className="text-lg text-brand-200">
-            Create an account to start buying or selling digital products today.
-          </p>
-          <div className="mt-10 space-y-3">
-            {[
-              "Sell your eBooks, templates, and courses",
-              "Instant payouts to your bank account",
-              "Secure checkout for buyers",
-              "QR-code access verification",
-            ].map((item) => (
-              <div key={item} className="flex items-center gap-3">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-500 text-xs text-white">✓</span>
-                <span className="text-sm text-brand-100">{item}</span>
-              </div>
-            ))}
-          </div>
-          <img
-            src="/illustrations/payments.svg"
-            alt="Secure payments illustration"
-            className="mx-auto mt-10 w-full max-w-xs"
-          />
+          <PasswordField id="password" label="Password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={isLoading} />
+          {password.length > 0 && <Checks items={passwordChecks} />}
         </div>
+        <PasswordField id="confirm" label="Password again" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} disabled={isLoading} />
 
-        <p className="text-xs text-brand-300/60">© {new Date().getFullYear()} Darra</p>
-      </div>
-
-      {/* Right — form */}
-      <div className="flex w-full flex-col items-center justify-center overflow-y-auto bg-page px-6 py-12 lg:w-1/2">
-        <div className="w-full max-w-sm">
-          {/* Mobile logo */}
-          <div className="mb-8 flex items-center gap-2.5 lg:hidden">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white ring-1 ring-line-strong">
-              <img src="/logo.svg" alt="Darra" className="h-8 w-auto" />
-            </div>
-            <span className="text-lg font-semibold text-ink">Darra</span>
-          </div>
-
-          <p className="mb-2 text-sm font-semibold uppercase tracking-widest text-accent-link">Sign up</p>
-          <h1 className="mb-1 text-3xl font-semibold text-ink">Create an account</h1>
-          <p className="mb-8 text-body">Get started on Darra for free</p>
-
-          {/* Role selector */}
-          <div className="mb-6 flex overflow-hidden rounded-full border border-line-strong bg-surface p-1">
-            {(["BUYER", "SELLER"] as UserType[]).map((type) => (
-              <button
-                key={type}
-                type="button"
-                onClick={() => setUserType(type)}
-                className={`flex flex-1 items-center justify-center gap-2 rounded-full py-2.5 text-sm font-medium transition-colors ${
-                  userType === type
-                    ? "bg-brand-500 text-white"
-                    : "text-body hover:text-accent-link"
-                }`}
-              >
-                {type === "BUYER" ? <ShoppingBag className="h-3.5 w-3.5" /> : <Store className="h-3.5 w-3.5" />}
-                {type === "BUYER" ? "Buyer" : "Seller"}
-              </button>
-            ))}
-          </div>
-
-          <form
-            className="space-y-5"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!email || !password || !confirmPassword || !fullName) {
-                toast.error("Please fill in all required fields"); return;
-              }
-              if (!passwordStrong) {
-                toast.error("Please choose a stronger password"); return;
-              }
-              if (password !== confirmPassword) {
-                toast.error("Passwords do not match"); return;
-              }
-              if (userType === "SELLER" && !brandName) {
-                toast.error("Please enter your brand name"); return;
-              }
-              if (userType === "SELLER" && brandAvailable === false) {
-                toast.error("That brand name is already taken"); return;
-              }
-              if (userType === "SELLER" && checkingBrand) {
-                toast.error("Please wait while we check your brand name"); return;
-              }
-              try {
-                await register({
-                  email, password, full_name: fullName, user_type: userType,
-                  brand_name: userType === "SELLER" ? brandName : undefined,
-                  brand_slug: userType === "SELLER" && brandSlug ? brandSlug : undefined,
-                });
-              } catch (_) {}
-            }}
-          >
-            <div className="space-y-1.5">
-              <Label htmlFor="fullName" className="text-sm font-medium text-strong">Full name</Label>
-              <Input id="fullName" placeholder="Your full name" value={fullName} onChange={(e) => setFullName(e.target.value)} disabled={isLoading}
-                className="h-12 rounded-xl border-line-strong bg-surface px-4 focus-visible:ring-brand-300" />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="email" className="text-sm font-medium text-strong">Email address</Label>
-              <Input id="email" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={isLoading}
-                className="h-12 rounded-xl border-line-strong bg-surface px-4 focus-visible:ring-brand-300" />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="password" className="text-sm font-medium text-strong">Password</Label>
-              <div className="relative">
-                <Input id="password" type={showPassword ? "text" : "password"} placeholder="Create a password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={isLoading}
-                  className="h-12 rounded-xl border-line-strong bg-surface px-4 pr-11 focus-visible:ring-brand-300" />
-                <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-faint hover:text-ink">
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-
-              {/* Password strength checklist */}
-              {password.length > 0 && (
-                <ul className="mt-2 space-y-1">
-                  {passwordChecks.map((c) => (
-                    <li
-                      key={c.label}
-                      className={`flex items-center gap-1.5 text-xs ${c.ok ? "text-ok" : "text-subtle"}`}
-                    >
-                      {c.ok ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      ) : (
-                        <XCircle className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                      {c.label}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="confirm" className="text-sm font-medium text-strong">Confirm password</Label>
-              <div className="relative">
-                <Input id="confirm" type={showConfirm ? "text" : "password"} placeholder="Repeat your password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} disabled={isLoading}
-                  className="h-12 rounded-xl border-line-strong bg-surface px-4 pr-11 focus-visible:ring-brand-300" />
-                <button type="button" onClick={() => setShowConfirm(!showConfirm)} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-faint hover:text-ink">
-                  {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            {/* Seller fields */}
-            {userType === "SELLER" && (
-              <div className="space-y-4 rounded-2xl bg-brand-soft p-4">
-                <p className="text-sm font-medium text-brand-700">Seller information</p>
-                <div className="space-y-1.5">
-                  <Label htmlFor="brandName" className="text-sm font-medium text-strong">Brand name *</Label>
-                  <div className="relative">
-                    <Input
-                      id="brandName"
-                      placeholder="Your brand or store name"
-                      value={brandName}
-                      onChange={(e) => setBrandName(e.target.value)}
-                      disabled={isLoading}
-                      className={`h-12 rounded-xl border-line-strong bg-surface px-4 pr-11 focus-visible:ring-brand-300 ${brandAvailable === false ? "border-err focus-visible:ring-[#b3261e]" : brandAvailable === true ? "border-ok focus-visible:ring-[#00B42A]" : ""}`}
-                    />
-                    <div className="absolute right-3.5 top-1/2 -translate-y-1/2">
-                      {checkingBrand && <Loader2 className="h-4 w-4 animate-spin text-faint" />}
-                      {!checkingBrand && brandAvailable === true && <CheckCircle2 className="h-4 w-4 text-ok" />}
-                      {!checkingBrand && brandAvailable === false && <XCircle className="h-4 w-4 text-err" />}
-                    </div>
-                  </div>
-                  {!checkingBrand && brandAvailable === true && (
-                    <p className="text-xs text-ok">Brand name is available</p>
-                  )}
-                  {!checkingBrand && brandAvailable === false && (
-                    <p className="text-xs text-err">Brand name is already taken</p>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="brandSlug" className="text-sm font-medium text-strong">
-                    Brand URL <span className="font-normal text-subtle">(optional)</span>
-                  </Label>
-                  <div className="flex items-center rounded-xl border border-line-strong bg-surface focus-within:ring-2 focus-within:ring-brand-300">
-                    <span className="border-r border-line-strong px-3 py-3 text-xs text-subtle">darra.com/</span>
-                    <input
-                      id="brandSlug"
-                      placeholder="your-brand"
-                      value={brandSlug}
-                      onChange={(e) => setBrandSlug(e.target.value)}
-                      disabled={isLoading}
-                      className="h-12 flex-1 bg-transparent px-3 text-sm outline-none disabled:opacity-50"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              className="w-full rounded-full bg-brand-500 px-6 py-3.5 font-medium text-white transition-colors hover:bg-brand-600 focus:outline-none focus:ring focus:ring-brand-300 active:bg-brand-700 disabled:opacity-60"
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <span className="flex items-center justify-center gap-2">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                  Creating account...
-                </span>
-              ) : "Create account"}
-            </button>
-          </form>
-
-          <p className="mt-6 text-center text-sm text-body">
-            Already have an account?{" "}
-            <Link href="/login" className="font-medium text-accent-link transition-colors hover:text-accent-link">
-              Sign in
-            </Link>
-          </p>
-        </div>
-      </div>
-    </div>
+        <button type="submit" disabled={isLoading} className={cn(btn({ size: "lg" }), "w-full")}>
+          <Busy on={isLoading} label="Creating your account">{seller ? "Open my store" : "Create account"}</Busy>
+        </button>
+      </form>
+      <p className="mt-6 text-body">
+        Already have an account? <Link href="/login" className="font-bold text-accent-link underline-offset-4 hover:underline">Sign in</Link>
+      </p>
+    </AuthShell>
   );
 }

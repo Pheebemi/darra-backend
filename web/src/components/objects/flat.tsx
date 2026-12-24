@@ -1,9 +1,11 @@
+"use client";
+
 import Image from "next/image";
 import { useState } from "react";
 import { COVER_RATIO, showWhole } from "./fit";
 import { QR_ROWS, QR_SIZE } from "./qr";
-import s from "./home.module.css";
-import type { Art, Shape } from "./types";
+import s from "./objects.module.css";
+import type { Art, Kind } from "./types";
 
 // Flat versions of the objects. They are on the page before any 3D loads, and
 // they are all that a slow phone, data saver or a browser without WebGL gets.
@@ -12,7 +14,7 @@ const QR_PATH = QR_ROWS.map((row, y) =>
   Array.from({ length: QR_SIZE }, (_, x) => ((row >> (QR_SIZE - 1 - x)) & 1 ? `M${x} ${y}h1v1h-1z` : "")).join(""),
 ).join("");
 
-function Cover({ art, shape, eager }: { art: Art; shape: Shape; eager?: boolean }) {
+function Cover({ art, shape, eager }: { art: Art; shape: Kind; eager?: boolean }) {
   const [whole, setWhole] = useState(false);
   if (!art.cover) {
     return <div className={s.plain} data-kind={shape}><span>{art.title}</span></div>;
@@ -40,7 +42,7 @@ function Cover({ art, shape, eager }: { art: Art; shape: Shape; eager?: boolean 
   );
 }
 
-export function Flat({ art, shape, eager }: { art: Art; shape: Shape; eager?: boolean }) {
+export function Flat({ art, shape, eager }: { art: Art; shape: Kind; eager?: boolean }) {
   const cover = <Cover art={art} shape={shape} eager={eager} />;
   if (shape === "ticket") {
     return (

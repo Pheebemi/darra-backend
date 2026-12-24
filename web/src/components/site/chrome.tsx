@@ -63,7 +63,10 @@ export function Nav() {
 
   return (
     <>
-      <header className="fixed inset-x-3 top-3 z-[900] flex h-16 items-center gap-1 rounded-full bg-surface pl-3 pr-2.5 text-ink shadow-[0_10px_30px_rgb(6_14_83/0.18)] dark:ring-1 dark:ring-white/10 md:inset-x-[max(1.25rem,calc(5vw-1rem))]">
+      {/* No height of its own, so it floats over the page, and scrolls up to the
+          top once anything above it (the partner strip) has gone. */}
+      <div className="sticky top-0 z-[900] h-0">
+      <header className="absolute inset-x-3 top-3 flex h-16 items-center gap-1 rounded-full bg-surface pl-3 pr-2.5 text-ink shadow-[0_10px_30px_rgb(6_14_83/0.18)] dark:ring-1 dark:ring-white/10 md:inset-x-[max(1.25rem,calc(5vw-1rem))]">
         <Link href="/" className="mr-auto flex items-center gap-2.5 rounded-full pr-3 md:mr-4">
           <span className="grid h-10 w-10 place-items-center rounded-full bg-white">
             <img src="/logo.svg" alt="" className="h-8 w-auto" />
@@ -88,6 +91,7 @@ export function Nav() {
           <Menu className="h-5 w-5" />
         </button>
       </header>
+      </div>
 
       {open && (
         <div role="dialog" aria-modal="true" aria-label="Menu" className="fixed inset-0 z-[1001] flex flex-col overflow-y-auto bg-brand-600 p-5 text-white md:hidden">

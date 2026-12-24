@@ -89,7 +89,7 @@ function text(
 /** The cover when a product has no picture: brand shapes, one motif per kind. */
 function brandCover(ctx: CanvasRenderingContext2D, kind: Kind, w: number, h: number, title: string) {
   const s = Math.max(w, h);
-  if (kind === "ticket") {
+  if (kind === "ticket" || kind === "card") {
     ctx.fillStyle = BLUE;
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = DEEP;
@@ -119,7 +119,7 @@ function brandCover(ctx: CanvasRenderingContext2D, kind: Kind, w: number, h: num
   if (title) {
     text(ctx, title, w * 0.08, w * 0.19, {
       size: w * 0.125, weight: 800, width: w * 0.84, lines: 3, lead: 1.04,
-      color: kind === "ticket" ? PAPER : INK,
+      color: kind === "ticket" || kind === "card" ? PAPER : INK,
     });
   }
 }
@@ -215,6 +215,12 @@ export function bookFront(art: Art, img: HTMLImageElement | null) {
   g.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 58, 960);
+  return texture(c);
+}
+
+export function cardFront(art: Art, img: HTMLImageElement | null) {
+  const { c, ctx } = canvas(720, 900);
+  cover(ctx, "card", art, img, 720, 900);
   return texture(c);
 }
 

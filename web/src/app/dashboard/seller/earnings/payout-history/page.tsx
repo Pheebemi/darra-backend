@@ -1,29 +1,13 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  ArrowLeft,
-  RefreshCw,
-  CheckCircle2,
-  Clock,
-  Hourglass,
-  XCircle,
-  Building2,
-  CreditCard,
-  User,
-  Calendar,
-  CheckCircle,
-  Loader2,
-  AlertCircle,
-} from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
+import { DashboardPage, Figure, Loading, Rows, Status } from "@/components/dashboard/dashboard-layout";
+import { Empty, btn } from "@/components/kit";
+import { useAuth } from "@/lib/auth/auth-context";
+import { moment, naira } from "@/lib/product";
+import { cn } from "@/lib/utils";
 
 interface PayoutTransaction {
   id: string;
@@ -37,250 +21,69 @@ interface PayoutTransaction {
   processed_at?: string;
 }
 
+const STATE = {
+  completed: { label: "Paid", tone: "good" },
+  processing: { label: "On its way", tone: "wait" },
+  pending: { label: "Waiting for approval", tone: "wait" },
+  failed: { label: "Failed", tone: "bad" },
+} as const;
+
 export default function PayoutHistoryPage() {
-  const { user, isAuthenticated, initialized } = useAuth();
-  const router = useRouter();
+  const { isAuthenticated } = useAuth();
   const [payouts, setPayouts] = useState<PayoutTransaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    if (initialized && !isAuthenticated) {
-      router.push("/login");
-    }
-  }, [isAuthenticated, initialized, router]);
-
-  useEffect(() => {
-    if (isAuthenticated) {
-      fetchPayoutHistory();
-    }
-  }, [isAuthenticated]);
-
-  const fetchPayoutHistory = async () => {
+  const load = useCallback(async () => {
+    setRefreshing(true);
     try {
-      setLoading(true);
-      const response = await fetch("/api/seller/payouts");
-      if (!response.ok) {
-        throw new Error("Failed to fetch payout history");
-      }
-      const data = await response.json();
+      const res = await fetch("/api/seller/payouts");
+      if (!res.ok) throw new Error();
+      const data = await res.json();
       setPayouts(Array.isArray(data) ? data : []);
-    } catch (error: any) {
-      console.error("Error fetching payout history:", error);
-      toast.error("Failed to load payout history");
+    } catch {
+      toast.error("Couldn't load your withdrawals");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, []);
 
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await fetchPayoutHistory();
-    setRefreshing(false);
-  };
+  useEffect(() => { if (isAuthenticated) load(); }, [isAuthenticated, load]);
 
-  const formatCurrency = (amount: number | string) => {
-    const numAmount = typeof amount === "string" ? parseFloat(amount) || 0 : amount;
-    return new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: "NGN",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(numAmount);
-  };
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "completed":
-        return "bg-ok-soft text-ok";
-      case "processing":
-        return "bg-warn-soft text-warn";
-      case "pending":
-        return "bg-brand-soft text-accent-link";
-      case "failed":
-        return "bg-err-soft text-err";
-      default:
-        return "bg-inset text-subtle";
-    }
-  };
-
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case "completed":
-        return CheckCircle2;
-      case "processing":
-        return Clock;
-      case "pending":
-        return Hourglass;
-      case "failed":
-        return XCircle;
-      default:
-        return AlertCircle;
-    }
-  };
-
-  const getStatusText = (status: string) => {
-    switch (status) {
-      case "completed":
-        return "Completed";
-      case "processing":
-        return "Processing";
-      case "pending":
-        return "Pending";
-      case "failed":
-        return "Failed";
-      default:
-        return "Unknown";
-    }
-  };
-
-  const calculateTotalAmount = (payouts: PayoutTransaction[]) => {
-    return payouts
-      .filter((p) => p.status === "completed")
-      .reduce((sum, p) => {
-        const amount = typeof p.amount === "string" ? parseFloat(p.amount) || 0 : p.amount;
-        return sum + amount;
-      }, 0);
-  };
-
-  if (!initialized || !isAuthenticated) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <p className="text-foreground/70">Loading...</p>
-      </div>
-    );
-  }
-
-  const userType = (user?.user_type || "buyer").toLowerCase();
-  if (userType !== "seller") {
-    router.push("/dashboard/buyer");
-    return null;
-  }
-
-  if (loading) {
-    return (
-      <DashboardLayout>
-        <div className="mx-auto max-w-6xl px-6 py-8">
-          <Skeleton className="mb-6 h-10 w-48" />
-          <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-24 w-full" />
-            <Skeleton className="h-24 w-full" />
-          </div>
-          <Skeleton className="h-64 w-full" />
-        </div>
-      </DashboardLayout>
-    );
-  }
+  const paid = payouts.filter((p) => p.status === "completed");
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-6xl px-6 py-8">
-        {/* Header */}
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Finance</p>
-            <h1 className="text-2xl font-semibold text-ink sm:text-3xl">Payout History</h1>
+    <DashboardPage
+      role="seller" title="Withdrawals" back={{ href: "/dashboard/seller/earnings", label: "Earnings" }}
+      actions={<button type="button" onClick={load} disabled={refreshing} className={btn({ tone: "soft" })}><RefreshCw className={cn(refreshing && "animate-spin")} /> Refresh</button>}
+    >
+      {loading ? <Loading rows={4} /> : payouts.length === 0 ? (
+        <Empty title="You haven't withdrawn yet." action={<Link href="/dashboard/seller/earnings/request-payout" className={btn()}>Withdraw</Link>}>Each withdrawal shows up here with where it has got to.</Empty>
+      ) : (
+        <>
+          <div className="mb-12 grid grid-cols-2 gap-x-6 gap-y-8">
+            <Figure label="Paid to you" value={naira(paid.reduce((sum, p) => sum + (Number(p.amount) || 0), 0))} />
+            <Figure label="Withdrawals" value={payouts.length} note={`${paid.length} paid`} />
           </div>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/dashboard/seller/earnings">
-                <ArrowLeft className="mr-1.5 h-4 w-4" />
-                Back
-              </Link>
-            </Button>
-            <Button variant="outline" size="sm" onClick={onRefresh} disabled={refreshing}>
-              <RefreshCw className={`mr-1.5 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-              Refresh
-            </Button>
-          </div>
-        </div>
-
-        {/* Header Stats */}
-        <div className="mb-8 grid grid-cols-3 gap-4">
-          {[
-            { label: "Total Payouts", value: payouts.length.toString() },
-            { label: "Total Amount", value: formatCurrency(calculateTotalAmount(payouts)) },
-            { label: "Completed", value: payouts.filter((p) => p.status === "completed").length.toString() },
-          ].map(({ label, value }) => (
-            <div key={label} className="rounded-3xl border border-line bg-surface p-5 text-center">
-              <p className="truncate text-2xl font-semibold text-ink">{value}</p>
-              <p className="mt-1 text-xs font-medium text-body sm:text-sm">{label}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Payouts List */}
-        {payouts.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-brand-200 bg-surface py-16 text-center">
-            <img src="/illustrations/no-data.svg" alt="" className="mb-6 h-28 w-auto" />
-            <h3 className="mb-1 text-lg font-semibold text-ink">No payouts yet</h3>
-            <p className="mb-6 text-sm text-body">
-              Your payout history will appear here once you make your first request
-            </p>
-            <Button asChild>
-              <Link href="/dashboard/seller/earnings/request-payout">Request Payout</Link>
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {payouts.map((payout) => {
-              const StatusIcon = getStatusIcon(payout.status);
+          <Rows>
+            {payouts.map((p) => {
+              const state = STATE[p.status] ?? { label: p.status, tone: "plain" as const };
               return (
-                <div key={payout.id} className="rounded-3xl border border-line bg-surface p-6">
-                  {/* Header */}
-                  <div className="mb-4 flex items-start justify-between">
-                    <div className="flex-1">
-                      <p className="text-2xl font-bold text-ink">
-                        {formatCurrency(payout.amount)}
-                      </p>
-                      <p className="mt-1 font-mono text-xs text-subtle">
-                        Ref: {payout.transfer_reference}
-                      </p>
-                    </div>
-                    <span className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${getStatusColor(payout.status)}`}>
-                      <StatusIcon className="mr-1 h-3 w-3" />
-                      {getStatusText(payout.status)}
-                    </span>
+                <li key={p.id} className="py-6">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                    <p className="text-3xl font-extrabold tracking-[-0.04em] tabular-nums text-ink sm:text-4xl">{naira(p.amount)}</p>
+                    <Status tone={state.tone}>{state.label}</Status>
                   </div>
-
-                  {/* Details */}
-                  <div className="grid gap-x-8 gap-y-2 border-t border-line pt-4 sm:grid-cols-2">
-                    {[
-                      { icon: Building2, k: "Bank", v: payout.bank_name },
-                      { icon: CreditCard, k: "Account", v: payout.account_number },
-                      { icon: User, k: "Recipient", v: payout.account_name },
-                      { icon: Calendar, k: "Requested", v: formatDate(payout.created_at) },
-                      ...(payout.processed_at
-                        ? [{ icon: CheckCircle, k: "Processed", v: formatDate(payout.processed_at) }]
-                        : []),
-                    ].map(({ icon: Icon, k, v }) => (
-                      <div key={k} className="flex items-center gap-2 text-sm">
-                        <Icon className="h-4 w-4 shrink-0 text-accent-link" />
-                        <span className="text-body">{k}:</span>
-                        <span className="truncate font-medium text-ink">{v}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                  <p className="mt-2 text-lg text-body [overflow-wrap:anywhere]">To {p.account_name}, {p.bank_name} {p.account_number}</p>
+                  <p className="mt-1 text-body">Asked {moment(p.created_at)}{p.processed_at && `, processed ${moment(p.processed_at)}`}</p>
+                  <p className="mt-1 font-mono text-sm text-body [overflow-wrap:anywhere]">{p.transfer_reference}</p>
+                </li>
               );
             })}
-          </div>
-        )}
-      </div>
-    </DashboardLayout>
+          </Rows>
+        </>
+      )}
+    </DashboardPage>
   );
 }
-
-

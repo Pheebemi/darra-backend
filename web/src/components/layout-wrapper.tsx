@@ -1,36 +1,24 @@
 "use client";
 import { usePathname } from "next/navigation";
 import { FeaturedBar } from "@/components/featured-bar";
-import { SiteHeader } from "@/components/site-header";
-import { SiteFooter } from "@/components/site-footer";
+import { Footer, Nav } from "@/components/site/chrome";
 import { SupportChat } from "@/components/support-chat";
 
 export function LayoutWrapper({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isDashboard = pathname.startsWith("/dashboard");
 
-  // The support widget is for customers browsing the store, so it stays off
-  // the dashboard where it would sit on top of the sidebar and page actions.
-  if (isDashboard) {
-    return <>{children}</>;
-  }
-
-  // The home page brings its own header and footer.
-  if (pathname === "/") {
-    return (
-      <>
-        {children}
-        <SupportChat />
-      </>
-    );
-  }
+  // The dashboard has its own navigation, and the support button would sit on
+  // top of it.
+  if (pathname.startsWith("/dashboard")) return <>{children}</>;
 
   return (
     <>
       <FeaturedBar />
-      <SiteHeader />
-      <main className="min-h-[calc(100dvh-8rem)]">{children}</main>
-      <SiteFooter />
+      <Nav />
+      {/* The top padding clears the floating nav. Pages that open with a
+          coloured band pull it back up behind the nav (see Band in kit.tsx). */}
+      <main className="min-h-[70svh] pt-24">{children}</main>
+      <Footer />
       <SupportChat />
     </>
   );

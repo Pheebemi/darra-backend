@@ -1,37 +1,16 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { Html5Qrcode } from "html5-qrcode";
-import {
-  ArrowLeft,
-  QrCode,
-  Camera,
-  X,
-  CheckCircle2,
-  XCircle,
-  User,
-  Calendar,
-  ShoppingCart,
-  CreditCard,
-  DollarSign,
-  Ticket,
-  Keyboard,
-  Scan,
-  Loader2,
-} from "lucide-react";
+import { Camera, Check, Keyboard, X } from "lucide-react";
 import { toast } from "sonner";
+import { DashboardPage } from "@/components/dashboard/dashboard-layout";
+import { Busy, btn } from "@/components/kit";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { errorMessage } from "@/lib/api/errors";
+import { moment, naira } from "@/lib/product";
+import { cn } from "@/lib/utils";
 
 interface TicketBuyer {
   full_name: string;
@@ -76,48 +55,25 @@ interface TicketDetails {
 }
 
 export default function VerifyTicketsPage() {
-  const { user, isAuthenticated, initialized } = useAuth();
-  const router = useRouter();
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  // The camera reads the same code many times a second; only the first counts.
+  const readRef = useRef(false);
   const [scanning, setScanning] = useState(false);
-  const [scanned, setScanned] = useState(false);
-  const [ticketDetails, setTicketDetails] = useState<TicketDetails | null>(null);
-  const [showTicketModal, setShowTicketModal] = useState(false);
-  const [showManualEntry, setShowManualEntry] = useState(false);
-  const [manualTicketId, setManualTicketId] = useState("");
+  const [ticket, setTicket] = useState<TicketDetails | null>(null);
+  // Tells "we just let them in" apart from "this was used before".
+  const [admitted, setAdmitted] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [manualId, setManualId] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    if (initialized && !isAuthenticated) {
-      router.push("/login");
-    }
-    if (initialized && isAuthenticated && user) {
-      const userType = (user.user_type || "buyer").toLowerCase();
-      if (userType !== "seller") router.push("/dashboard/buyer");
-    }
-  }, [isAuthenticated, initialized, user, router]);
-
-  useEffect(() => {
-    // Cleanup scanner on unmount
-    return () => {
-      if (scannerRef.current) {
-        scannerRef.current
-          .stop()
-          .then(() => {
-            scannerRef.current = null;
-          })
-          .catch((err) => {
-            console.error("Error stopping scanner:", err);
-          });
-      }
-    };
-  }, []);
+  // Let go of the camera when leaving the page.
+  useEffect(() => () => { scannerRef.current?.stop().catch(() => {}); }, []);
 
   const startScanning = async () => {
     try {
       setScanning(true);
-      setScanned(false);
+      readRef.current = false;
 
       // Check if camera is available
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -161,8 +117,8 @@ export default function VerifyTicketsPage() {
         (decodedText) => {
           handleQRCodeScanned(decodedText);
         },
-        (errorMessage) => {
-          // Ignore scanning errors, just keep scanning
+        () => {
+          // Fires for every frame with no code in it. Keep looking.
         }
       );
     } catch (error: any) {
@@ -172,7 +128,7 @@ export default function VerifyTicketsPage() {
       if (scannerRef.current) {
         try {
           await scannerRef.current.stop();
-        } catch (stopError) {
+        } catch {
           // Ignore stop errors
         }
         scannerRef.current = null;
@@ -198,479 +154,130 @@ export default function VerifyTicketsPage() {
     if (scannerRef.current) {
       try {
         await scannerRef.current.stop();
-        scannerRef.current = null;
       } catch (error) {
         console.error("Error stopping scanner:", error);
       }
+      scannerRef.current = null;
     }
     setScanning(false);
-    setScanned(false);
   };
 
   const handleQRCodeScanned = async (data: string) => {
-    if (scanned) return;
-
-    setScanned(true);
+    if (readRef.current) return;
+    readRef.current = true;
     await stopScanning();
 
+    // Tickets carry JSON with the ticket's id. Anything else is tried as an id.
+    let id = data;
     try {
-      // Parse the scanned QR code data to extract ticket_id
-      let ticketId: string;
-      try {
-        const parsedData = JSON.parse(data);
-        ticketId = parsedData.ticket_id;
-        if (!ticketId) {
-          throw new Error("No ticket_id found in QR code data");
-        }
-      } catch (parseError) {
-        // If parsing fails, assume the data is directly the ticket_id
-        ticketId = data;
-      }
-
-      await fetchTicketDetails(ticketId);
-    } catch (error: any) {
-      console.error("Error processing QR code:", error);
-      toast.error("Failed to process QR code. Please try again.");
-      setScanned(false);
-    }
+      const parsed = JSON.parse(data);
+      if (parsed?.ticket_id) id = parsed.ticket_id;
+    } catch { /* not JSON */ }
+    await find(id);
   };
 
-  const fetchTicketDetails = async (ticketId: string) => {
+  const find = async (id: string) => {
+    setLoading(true);
     try {
-      setLoading(true);
-      const response = await fetch(`/api/seller/tickets/${ticketId}`);
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || "Ticket not found");
-      }
-      const data = await response.json();
-      setTicketDetails(data);
-      setShowTicketModal(true);
-      setShowManualEntry(false);
-    } catch (error: any) {
-      console.error("Error fetching ticket details:", error);
-      toast.error(error.message || "Failed to fetch ticket details");
-      setScanned(false);
+      const res = await fetch(`/api/seller/tickets/${encodeURIComponent(id)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Ticket not found");
+      setAdmitted(false);
+      setTicket(data);
+      setTyping(false);
+      setManualId("");
+    } catch (error) {
+      toast.error(errorMessage(error, "Couldn't look up that ticket"));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleManualVerify = async () => {
-    if (!manualTicketId.trim()) {
-      toast.error("Please enter a ticket ID");
-      return;
-    }
-
-    await fetchTicketDetails(manualTicketId.trim());
-    setManualTicketId("");
-  };
-
-  const verifyTicket = async () => {
-    if (!ticketDetails) return;
-
+  const admit = async () => {
+    if (!ticket) return;
     setVerifying(true);
     try {
-      const response = await fetch(
-        `/api/seller/tickets/${ticketDetails.ticket_id}/verify`,
-        {
-          method: "POST",
-        }
-      );
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || "Failed to verify ticket");
-      }
-
-      const data = await response.json();
-      toast.success("Ticket verified successfully!");
-      
-      // Update ticket details with verified info
-      if (data.ticket) {
-        setTicketDetails(data.ticket);
-      }
-    } catch (error: any) {
-      console.error("Error verifying ticket:", error);
-      toast.error(error.message || "Failed to verify ticket");
+      const res = await fetch(`/api/seller/tickets/${encodeURIComponent(ticket.ticket_id)}/verify`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Failed to verify ticket");
+      setTicket(data.ticket ?? { ...ticket, is_used: true });
+      setAdmitted(true);
+    } catch (error) {
+      toast.error(errorMessage(error, "Failed to verify ticket"));
     } finally {
       setVerifying(false);
     }
   };
 
-  const resetScanner = () => {
-    setScanned(false);
-    setTicketDetails(null);
-    setShowTicketModal(false);
-    setShowManualEntry(false);
-  };
+  const next = () => { setTicket(null); setAdmitted(false); startScanning(); };
 
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
-
-  const formatCurrency = (amount: string | number) => {
-    const numAmount = typeof amount === "string" ? parseFloat(amount) : amount;
-    if (isNaN(numAmount)) return "₦0";
-    return new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: "NGN",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(numAmount);
-  };
-
-  if (!initialized || !isAuthenticated) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <p className="text-foreground/70">Loading...</p>
-      </div>
-    );
-  }
-
-  const userType = (user?.user_type || "buyer").toLowerCase();
-  if (initialized && userType !== "seller") return null;
+  const state = !ticket ? null : admitted ? "in" : ticket.is_used ? "used" : "ok";
+  const tier = ticket?.ticket_tier && (ticket.ticket_tier.display_name || ticket.ticket_tier.name);
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-4xl px-6 py-8">
-        {/* Header */}
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Events</p>
-            <h1 className="text-2xl font-semibold text-ink sm:text-3xl">
-              Verify Tickets
-            </h1>
-          </div>
-          <Button variant="ghost" size="sm" asChild>
-            <Link href="/dashboard/seller">
-              <ArrowLeft className="mr-1.5 h-4 w-4" />
-              Back
-            </Link>
-          </Button>
-        </div>
-
-        {/* Scanner Section */}
-        {!scanning && !scanned && (
-          <div className="rounded-3xl bg-brand-950 p-8 sm:p-12">
-            <div className="flex flex-col items-center">
-              <div className="mb-6 flex h-24 w-24 items-center justify-center rounded-3xl bg-brand-500/20">
-                <QrCode className="h-12 w-12 text-brand-300" />
-              </div>
-              <h2 className="mb-2 text-2xl font-bold text-white sm:text-3xl">Ready to scan</h2>
-              <p className="mb-8 text-center text-brand-200">
-                Point camera at a ticket QR code
-              </p>
-
-              <div className="flex w-full max-w-md flex-col gap-3">
-                <button
-                  onClick={startScanning}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand-500 px-8 py-4 text-lg font-medium text-white transition-colors hover:bg-brand-600 focus:outline-none focus:ring focus:ring-brand-300"
-                >
-                  <Camera className="h-5 w-5" />
-                  Start Scanning
-                </button>
-
-                <button
-                  onClick={() => setShowManualEntry(true)}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-brand-300/40 px-6 py-3 font-medium text-brand-100 transition-colors hover:bg-white/10"
-                >
-                  <Keyboard className="h-5 w-5" />
-                  Enter Ticket ID Manually
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Scanning View */}
-        {scanning && (
-          <div className="overflow-hidden rounded-3xl bg-brand-950 p-6 sm:p-8">
-            {/* Status row */}
-            <div className="mb-5 flex items-center justify-center gap-2">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-400 opacity-75" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-brand-400" />
-              </span>
-              <p className="text-sm font-medium text-brand-100">Camera active — looking for a QR code</p>
-            </div>
-
-            {/* Camera viewport */}
-            <div className="relative mx-auto max-w-md">
-              <div id="qr-reader" className="w-full overflow-hidden rounded-2xl [&_video]:rounded-2xl" />
-              {/* Corner brackets */}
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div className="relative h-56 w-56">
-                  <span className="absolute left-0 top-0 h-8 w-8 rounded-tl-lg border-l-4 border-t-4 border-brand-400" />
-                  <span className="absolute right-0 top-0 h-8 w-8 rounded-tr-lg border-r-4 border-t-4 border-brand-400" />
-                  <span className="absolute bottom-0 left-0 h-8 w-8 rounded-bl-lg border-b-4 border-l-4 border-brand-400" />
-                  <span className="absolute bottom-0 right-0 h-8 w-8 rounded-br-lg border-b-4 border-r-4 border-brand-400" />
-                </div>
-              </div>
-            </div>
-
-            <p className="mt-5 text-center text-sm text-brand-200">
-              Position the ticket's QR code inside the frame
+    <DashboardPage role="seller" title="Scan tickets" actions={<Link href="/dashboard/seller/attendance" className={btn({ tone: "soft" })}>See who&apos;s in</Link>}>
+      {ticket && state ? (
+        // Read at arm's length in the dark: one word, one colour, one button.
+        <section aria-live="assertive" className={cn("rounded-[28px] p-6 sm:p-10", state === "used" ? "bg-[#B3261E] text-white" : state === "in" ? "bg-[#007A1D] text-white" : "bg-brand-600 text-white")}>
+          <p className="text-[clamp(3rem,11vw,8.5rem)] font-extrabold leading-[0.88] tracking-[-0.06em]">
+            {state === "used" ? "Already used." : state === "in" ? "They're in." : "Good ticket."}
+          </p>
+          <p className="mt-6 text-3xl font-extrabold leading-tight tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-5xl">{ticket.buyer.full_name || ticket.buyer.email}</p>
+          <p className="mt-2 text-xl font-bold sm:text-2xl">{[tier, ticket.quantity > 1 && `for ${ticket.quantity} people`].filter(Boolean).join(", ") || ticket.event.title}</p>
+          {state === "used" && (
+            <p className="mt-4 text-xl font-medium">
+              Scanned{ticket.used_at || ticket.verified_at ? ` ${moment((ticket.used_at || ticket.verified_at)!)}` : " before"}{ticket.verified_by && ` by ${ticket.verified_by.full_name}`}.
             </p>
-
-            <div className="mx-auto mt-5 flex max-w-md flex-col gap-2">
-              <button
-                onClick={stopScanning}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-white/10 px-6 py-3 font-medium text-white transition-colors hover:bg-white/20"
-              >
-                <X className="h-4 w-4" />
-                Stop Scanning
-              </button>
-              <button
-                onClick={() => { stopScanning(); setShowManualEntry(true); }}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-medium text-brand-200 transition-colors hover:text-white"
-              >
-                <Keyboard className="h-4 w-4" />
-                Enter ID manually instead
-              </button>
+          )}
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+            {state === "ok" && (
+              <button type="button" onClick={admit} disabled={verifying} className={cn(btn({ tone: "white", size: "lg" }), "min-h-16 px-10 text-xl")}><Busy on={verifying} label="Letting them in"><Check /> Let them in</Busy></button>
+            )}
+            <button type="button" onClick={next} disabled={verifying} className={cn(btn({ tone: state === "ok" ? "line" : "white", size: "lg" }), "min-h-16 px-10 text-xl")}><Camera /> Scan the next one</button>
+          </div>
+          <dl className="mt-9 grid grid-cols-1 gap-x-8 gap-y-3 border-t-2 border-white/30 pt-5 text-lg sm:grid-cols-2">
+            {([["Event", ticket.event.title], ["Email", ticket.buyer.email], ["Paid", naira(ticket.payment_amount)], ["Reference", ticket.purchase_reference], ["Ticket", ticket.ticket_id]] as const).filter(([, v]) => v).map(([k, v]) => (
+              <div key={k} className="min-w-0"><dt className="font-medium">{k}</dt><dd className="font-bold [overflow-wrap:anywhere]">{v}</dd></div>
+            ))}
+          </dl>
+        </section>
+      ) : scanning ? (
+        <section className="rounded-[28px] bg-brand-950 p-4 text-white sm:p-8">
+          <div className="relative mx-auto max-w-xl">
+            <div id="qr-reader" className="w-full overflow-hidden rounded-[20px] bg-black [&_video]:rounded-[20px]" />
+            <div className="pointer-events-none absolute inset-0 grid place-items-center">
+              <div className="size-60 rounded-[28px] border-4 border-white shadow-[0_0_0_9999px_rgb(22_23_80/0.35)] [clip-path:inset(-9999px)]" />
             </div>
           </div>
-        )}
+          <p className="mt-5 text-center text-xl font-bold">Hold the code inside the square</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <button type="button" onClick={stopScanning} className={btn({ tone: "white" })}><X /> Stop</button>
+            <button type="button" onClick={() => { stopScanning(); setTyping(true); }} className={btn({ tone: "line" })}><Keyboard /> Type the ID</button>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-[28px] bg-brand-950 p-6 text-white sm:p-10">
+          <p className="text-[clamp(2.75rem,8vw,6.5rem)] font-extrabold leading-[0.9] tracking-[-0.055em]">{loading ? "Checking…" : "Ready at the gate."}</p>
+          <p className="mt-5 max-w-lg text-xl text-brand-200">Point your camera at the code on someone&apos;s ticket. You&apos;ll see their name before you let them in.</p>
+          <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+            <button type="button" onClick={startScanning} disabled={loading} className={cn(btn({ tone: "white", size: "lg" }), "min-h-16 px-10 text-xl")}><Camera /> Start scanning</button>
+            <button type="button" onClick={() => setTyping(true)} disabled={loading} className={cn(btn({ tone: "line", size: "lg" }), "min-h-16 px-8 text-xl")}><Keyboard /> Type the ID</button>
+          </div>
+        </section>
+      )}
 
-        {/* Manual Entry Dialog */}
-        <Dialog open={showManualEntry} onOpenChange={setShowManualEntry}>
-          <DialogContent>
-            <DialogHeader>
-              <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-softer">
-                <Keyboard className="h-7 w-7 text-accent-link" />
-              </div>
-              <DialogTitle className="text-center text-xl text-ink">Enter Ticket ID</DialogTitle>
-              <p className="text-center text-sm text-body">
-                Type or paste the ID printed on the ticket
-              </p>
-            </DialogHeader>
-            <div className="space-y-4">
-              <Input
-                id="ticketId"
-                placeholder="e.g. TKT-1A2B3C4D"
-                value={manualTicketId}
-                onChange={(e) => setManualTicketId(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    handleManualVerify();
-                  }
-                }}
-                className="h-13 rounded-2xl bg-brand-soft text-center font-mono text-base tracking-wide focus-visible:ring-brand-300"
-              />
-              <div className="flex flex-col gap-2">
-                <button
-                  onClick={handleManualVerify}
-                  disabled={loading || !manualTicketId.trim()}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-brand-500 px-6 py-3 font-medium text-white transition-colors hover:bg-brand-600 focus:outline-none focus:ring focus:ring-brand-300 disabled:opacity-50"
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Looking up ticket...
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="h-4 w-4" />
-                      Verify Ticket
-                    </>
-                  )}
-                </button>
-                <Button
-                  variant="ghost"
-                  onClick={() => setShowManualEntry(false)}
-                  className="w-full"
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          </DialogContent>
-        </Dialog>
-
-        {/* Ticket Details Modal */}
-        <Dialog open={showTicketModal} onOpenChange={setShowTicketModal}>
-          <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0">
-            {ticketDetails && (
-              <div>
-                {/* Ticket header — dark stub */}
-                <div className="rounded-t-3xl bg-brand-950 p-6">
-                  <DialogHeader>
-                    <DialogTitle className="sr-only">Ticket Details</DialogTitle>
-                  </DialogHeader>
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-widest text-brand-300">
-                        Event Ticket
-                      </p>
-                      <h4 className="mt-1 text-2xl font-bold text-white">
-                        {ticketDetails.event.title}
-                      </h4>
-                      <p className="mt-1 text-sm text-brand-200">
-                        {formatDate(ticketDetails.event.event_date)}
-                      </p>
-                    </div>
-                    <span className={`inline-flex shrink-0 items-center rounded-full px-4 py-1.5 text-sm font-semibold ${
-                      ticketDetails.is_used
-                        ? "bg-err-soft text-err"
-                        : "bg-ok-soft text-ok"
-                    }`}>
-                      {ticketDetails.is_used ? (
-                        <XCircle className="mr-1.5 h-4 w-4" />
-                      ) : (
-                        <CheckCircle2 className="mr-1.5 h-4 w-4" />
-                      )}
-                      {ticketDetails.is_used ? "Used" : "Valid"}
-                    </span>
-                  </div>
-
-                  {/* Buyer chip */}
-                  <div className="mt-5 flex items-center gap-3 rounded-2xl bg-white/5 p-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-500/30">
-                      <User className="h-4 w-4 text-brand-200" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-white">
-                        {ticketDetails.buyer.full_name}
-                      </p>
-                      <p className="truncate text-xs text-brand-200/70">
-                        {ticketDetails.buyer.email}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Body */}
-                <div className="space-y-5 p-6">
-                  {/* Info tiles */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="rounded-2xl bg-brand-soft p-4">
-                      <p className="text-xs text-body">Amount</p>
-                      <p className="mt-0.5 text-lg font-bold text-accent-link">
-                        {formatCurrency(ticketDetails.payment_amount)}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-brand-soft p-4">
-                      <p className="text-xs text-body">Quantity</p>
-                      <p className="mt-0.5 text-lg font-bold text-ink">
-                        {ticketDetails.quantity}
-                      </p>
-                    </div>
-                    {ticketDetails.ticket_tier && (
-                      <>
-                        <div className="rounded-2xl bg-brand-soft p-4">
-                          <p className="text-xs text-body">Category</p>
-                          <span
-                            className="mt-1 inline-block rounded-full px-3 py-0.5 text-xs font-semibold"
-                            style={{
-                              backgroundColor: `${ticketDetails.ticket_tier.color || ticketDetails.ticket_tier.category?.color || '#5465FF'}20`,
-                              color: ticketDetails.ticket_tier.color || ticketDetails.ticket_tier.category?.color || '#5465FF',
-                            }}
-                          >
-                            {ticketDetails.ticket_tier.display_name || ticketDetails.ticket_tier.name}
-                          </span>
-                        </div>
-                        <div className="rounded-2xl bg-brand-soft p-4">
-                          <p className="text-xs text-body">Tier</p>
-                          <p className="mt-0.5 text-sm font-semibold text-ink">
-                            {ticketDetails.ticket_tier.name}
-                          </p>
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  {/* References */}
-                  <div className="space-y-2 rounded-2xl border border-dashed border-brand-200 p-4">
-                    <div className="flex items-center justify-between gap-4">
-                      <span className="text-xs text-body">Ticket ID</span>
-                      <span className="truncate font-mono text-xs font-medium text-ink">
-                        {ticketDetails.ticket_id}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-4">
-                      <span className="text-xs text-body">Reference</span>
-                      <span className="truncate font-mono text-xs font-medium text-ink">
-                        {ticketDetails.purchase_reference}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Usage Information */}
-                  {ticketDetails.is_used && (
-                    <div className="rounded-2xl bg-page-warm p-4">
-                      <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-subtle">
-                        Usage
-                      </p>
-                      {ticketDetails.used_at && (
-                        <p className="text-sm text-body">
-                          Used at <span className="font-medium text-ink">{formatDate(ticketDetails.used_at)}</span>
-                        </p>
-                      )}
-                      {ticketDetails.verified_by && (
-                        <p className="text-sm text-body">
-                          Verified by <span className="font-medium text-ink">{ticketDetails.verified_by.full_name}</span>
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Action Buttons */}
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    {!ticketDetails.is_used && (
-                      <button
-                        onClick={verifyTicket}
-                        disabled={verifying}
-                        className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-brand-500 px-6 py-3 font-medium text-white transition-colors hover:bg-brand-600 focus:outline-none focus:ring focus:ring-brand-300 disabled:opacity-50"
-                      >
-                        {verifying ? (
-                          <>
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            Verifying...
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="h-4 w-4" />
-                            Verify Ticket
-                          </>
-                        )}
-                      </button>
-                    )}
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        resetScanner();
-                        startScanning();
-                      }}
-                      className="flex-1 py-5"
-                    >
-                      <Scan className="mr-2 h-4 w-4" />
-                      Scan Again
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        setShowTicketModal(false);
-                        resetScanner();
-                      }}
-                      className="flex-1 py-5"
-                    >
-                      Close
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </DialogContent>
-        </Dialog>
-      </div>
-    </DashboardLayout>
+      <Dialog open={typing} onOpenChange={setTyping}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Type the ticket ID</DialogTitle>
+            <DialogDescription>It is printed on the ticket, under the code.</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (manualId.trim()) find(manualId.trim()); }}>
+            <Input id="ticketId" aria-label="Ticket ID" autoComplete="off" autoCapitalize="none" spellCheck={false} value={manualId} onChange={(e) => setManualId(e.target.value)} className="font-mono" />
+            <button type="submit" disabled={loading || !manualId.trim()} className={cn(btn({ size: "lg" }), "w-full")}><Busy on={loading} label="Looking it up">Find ticket</Busy></button>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </DashboardPage>
   );
 }
-

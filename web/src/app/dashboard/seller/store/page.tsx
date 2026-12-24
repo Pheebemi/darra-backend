@@ -1,28 +1,15 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
+import { Copy, ExternalLink, ImagePlus } from "lucide-react";
+import { toast } from "sonner";
+import { DashboardPage, Loading } from "@/components/dashboard/dashboard-layout";
+import { Busy, Panel, btn } from "@/components/kit";
 import { RichTextEditor } from "@/components/rich-text-editor";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Store,
-  Clock,
-  ExternalLink,
-  Save,
-  Loader2,
-  CheckCircle2,
-  XCircle,
-  ImagePlus,
-  X,
-} from "lucide-react";
-import { toast } from "sonner";
-import { getImageUrl } from "@/lib/utils";
+import { useAuth } from "@/lib/auth/auth-context";
+import { cn, getImageUrl } from "@/lib/utils";
 
 interface StoreProfile {
   brand_name: string;
@@ -37,8 +24,7 @@ interface StoreProfile {
 const MAX_BANNER_KB = 100;
 
 export default function SellerStorePage() {
-  const { user, isAuthenticated, initialized } = useAuth();
-  const router = useRouter();
+  const { isAuthenticated } = useAuth();
   const bannerInputRef = useRef<HTMLInputElement>(null);
 
   const [profile, setProfile] = useState<StoreProfile | null>(null);
@@ -51,10 +37,6 @@ export default function SellerStorePage() {
   const [closeTime, setCloseTime] = useState("18:00");
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [bannerPreview, setBannerPreview] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (initialized && !isAuthenticated) router.push("/login");
-  }, [isAuthenticated, initialized, router]);
 
   useEffect(() => {
     if (isAuthenticated) fetchStore();
@@ -145,215 +127,74 @@ export default function SellerStorePage() {
     }
   };
 
-  if (!initialized || !isAuthenticated) {
-    return <div className="flex min-h-screen items-center justify-center"><p>Loading...</p></div>;
-  }
-
-  const userType = (user?.user_type || "buyer").toLowerCase();
-  if (userType !== "seller") { router.push("/dashboard/buyer"); return null; }
-
-  if (loading) {
-    return (
-      <DashboardLayout>
-        <div className="mx-auto max-w-3xl px-6 py-8">
-          <Skeleton className="mb-6 h-10 w-48" />
-          <Skeleton className="mb-4 h-40 w-full" />
-          <Skeleton className="mb-4 h-48 w-full" />
-        </div>
-      </DashboardLayout>
-    );
-  }
-
-  const currentBanner = bannerPreview || (profile?.banner_url ? getImageUrl(profile.banner_url) : null);
+  const banner = bannerPreview || (profile?.banner_url ? getImageUrl(profile.banner_url) : null);
+  const open = !!profile?.store_active;
+  const link = profile?.brand_slug ? `/store/${profile.brand_slug}` : null;
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-3xl px-6 py-8">
-        {/* Header */}
-        <div className="mb-8 flex items-center justify-between gap-4">
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Storefront</p>
-            <h1 className="text-2xl font-semibold text-ink sm:text-3xl">My Store</h1>
-            <p className="mt-1 text-sm text-body">{profile?.brand_name}</p>
-          </div>
-          {profile?.brand_slug && (
-            <Button variant="outline" size="sm" asChild>
-              <Link href={`/store/${profile.brand_slug}`} target="_blank">
-                <ExternalLink className="mr-2 h-4 w-4" /> View Store
-              </Link>
-            </Button>
-          )}
-        </div>
-
-        {/* Status card */}
-        <Card className="mb-6">
-          <CardContent className="flex items-center justify-between p-5">
-            <div className="flex items-center gap-3">
-              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${profile?.store_active ? "bg-ok-soft" : "bg-inset"}`}>
-                {profile?.store_active ? (
-                  <CheckCircle2 className="h-5 w-5 text-ok" />
-                ) : (
-                  <XCircle className="h-5 w-5 text-subtle" />
-                )}
+    <DashboardPage
+      role="seller" title="My store" lead={profile?.brand_name}
+      actions={link && <Link href={link} target="_blank" className={btn({ tone: "soft", size: "lg" })}>Visit it <ExternalLink /></Link>}
+    >
+      {loading ? <Loading rows={4} /> : (
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <Panel className="space-y-8">
+            <div>
+              <p className="text-xl font-extrabold tracking-tight text-ink">Banner</p>
+              <div className="relative mt-4 grid aspect-[4/1.4] w-full place-items-center overflow-hidden rounded-[20px] bg-brand-950 sm:aspect-[4/1]">
+                {banner ? <img src={banner} alt="Your store's banner" className="h-full w-full object-cover" /> : <p className="text-lg font-bold text-brand-200">No banner yet</p>}
               </div>
-              <div>
-                <p className="font-semibold text-ink">
-                  Store is {profile?.store_active ? "Open" : "Closed"}
-                </p>
-                <p className="text-xs text-body">
-                  {profile?.store_active
-                    ? "Customers can browse and buy your products"
-                    : "Your store is hidden from customers"}
-                </p>
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button type="button" onClick={() => bannerInputRef.current?.click()} className={btn({ tone: "soft", size: "sm" })}><ImagePlus /> {banner ? "Change picture" : "Add a picture"}</button>
+                {bannerFile && <button type="button" onClick={clearBanner} className={btn({ tone: "quiet", size: "sm" })}>Undo</button>}
+                <p className="text-body">1200 × 300, up to {MAX_BANNER_KB} KB.</p>
+              </div>
+              <input ref={bannerInputRef} type="file" accept="image/*" className="hidden" onChange={handleBannerChange} />
+            </div>
+
+            <div>
+              <Label className="mb-3 text-xl font-extrabold tracking-tight">About your store</Label>
+              <RichTextEditor value={about} onChange={setAbout} placeholder="Say what you make and who it is for." />
+            </div>
+
+            <div>
+              <p className="mb-3 text-xl font-extrabold tracking-tight text-ink">Hours</p>
+              <div className="grid grid-cols-2 gap-4">
+                <div><Label htmlFor="open_time" className="mb-2">Opens</Label><Input id="open_time" type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} /></div>
+                <div><Label htmlFor="close_time" className="mb-2">Closes</Label><Input id="close_time" type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} /></div>
               </div>
             </div>
-            <Button
-              variant={profile?.store_active ? "outline" : "default"}
-              size="sm"
-              onClick={handleToggle}
-              disabled={toggling}
-              className={profile?.store_active ? "" : "bg-brand-500 text-white hover:bg-brand-600"}
-            >
-              {toggling ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : profile?.store_active ? (
-                "Close Store"
-              ) : (
-                "Open Store"
-              )}
-            </Button>
-          </CardContent>
-        </Card>
 
-        {/* Banner */}
-        <Card className="mb-6">
-          <CardContent className="p-5">
-            <h2 className="mb-3 text-base font-semibold text-foreground">Store Banner</h2>
-            <p className="mb-3 text-xs text-muted-foreground">
-              Shown at the top of your public store page. Max {MAX_BANNER_KB} KB — keep it tight for fast loads.
-            </p>
+            <button type="button" onClick={handleSave} disabled={saving} className={btn({ size: "lg" })}><Busy on={saving} label="Saving">Save changes</Busy></button>
+          </Panel>
 
-            {/* Preview */}
-            <div className="relative mb-3 h-32 w-full overflow-hidden rounded-xl border bg-brand-950">
-              {currentBanner && (
-                <img
-                  src={currentBanner}
-                  alt="Banner preview"
-                  className="h-full w-full object-cover"
-                />
-              )}
-              {bannerFile && (
-                <button
-                  type="button"
-                  onClick={clearBanner}
-                  className="absolute right-2 top-2 rounded-full bg-black/50 p-1 text-white hover:bg-black/70"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => bannerInputRef.current?.click()}
-                className="absolute bottom-2 right-2 flex items-center gap-1.5 rounded-lg bg-black/50 px-3 py-1.5 text-xs font-medium text-white hover:bg-black/70"
-              >
-                <ImagePlus className="h-3.5 w-3.5" />
-                {currentBanner ? "Change" : "Upload Banner"}
+          <div className="space-y-5">
+            <section className={cn("rounded-[28px] p-6 sm:p-8", open ? "bg-brand-950 text-white" : "bg-warn-soft text-ink")}>
+              <p className="text-4xl font-extrabold tracking-[-0.045em]">{open ? "You're open." : "You're closed."}</p>
+              <p className={cn("mt-2 text-lg", open ? "text-brand-200" : "text-body")}>{open ? "People can find your store and buy from it." : "Your store is hidden from buyers."}</p>
+              <button type="button" onClick={handleToggle} disabled={toggling || !profile} className={cn(btn({ tone: open ? "line" : "blue" }), "mt-6")}>
+                <Busy on={toggling} label="Changing">{open ? "Close my store" : "Open my store"}</Busy>
               </button>
-            </div>
+            </section>
 
-            <input
-              ref={bannerInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleBannerChange}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Recommended: 1200×300 px · JPG or PNG · Max {MAX_BANNER_KB} KB
-            </p>
-          </CardContent>
-        </Card>
-
-        {/* Edit details */}
-        <Card className="mb-6">
-          <CardContent className="p-5">
-            <h2 className="mb-4 text-base font-semibold text-foreground">Store Details</h2>
-            <div className="space-y-4">
-              <div>
-                <Label htmlFor="about" className="mb-1.5 block text-sm">About your store</Label>
-                <RichTextEditor
-                  value={about}
-                  onChange={setAbout}
-                  placeholder="Tell customers what you sell, your specialties, and what makes you unique..."
-                />
-              </div>
-
-              <div className="flex gap-4">
-                <div className="flex-1">
-                  <Label htmlFor="open_time" className="mb-1.5 block text-sm">
-                    <Clock className="mr-1 inline h-3.5 w-3.5" /> Open Time
-                  </Label>
-                  <Input
-                    id="open_time"
-                    type="time"
-                    value={openTime}
-                    onChange={e => setOpenTime(e.target.value)}
-                    className="rounded-xl"
-                  />
-                </div>
-                <div className="flex-1">
-                  <Label htmlFor="close_time" className="mb-1.5 block text-sm">
-                    <Clock className="mr-1 inline h-3.5 w-3.5" /> Close Time
-                  </Label>
-                  <Input
-                    id="close_time"
-                    type="time"
-                    value={closeTime}
-                    onChange={e => setCloseTime(e.target.value)}
-                    className="rounded-xl"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <Button
-              onClick={handleSave}
-              disabled={saving}
-              className="mt-5 bg-brand-500 text-white hover:bg-brand-600"
-            >
-              {saving ? (
-                <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...</>
-              ) : (
-                <><Save className="mr-2 h-4 w-4" /> Save Changes</>
-              )}
-            </Button>
-          </CardContent>
-        </Card>
-
-        {/* Store link */}
-        {profile?.brand_slug && (
-          <Card>
-            <CardContent className="p-5">
-              <h2 className="mb-2 text-base font-semibold text-foreground">Your Store Link</h2>
-              <div className="flex items-center gap-3 rounded-2xl bg-brand-soft px-4 py-3">
-                <span className="flex-1 truncate text-sm text-muted-foreground">
-                  {typeof window !== "undefined" ? window.location.origin : ""}/store/{profile.brand_slug}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    navigator.clipboard.writeText(`${window.location.origin}/store/${profile.brand_slug}`);
-                    toast.success("Link copied!");
+            {link && (
+              <Panel>
+                <p className="text-xl font-extrabold tracking-tight text-ink">Your link</p>
+                <p className="mt-2 text-lg text-body [overflow-wrap:anywhere]">darra.com.ng{link}</p>
+                <button
+                  type="button" className={cn(btn(), "mt-5")}
+                  onClick={async () => {
+                    try { await navigator.clipboard.writeText(`${window.location.origin}${link}`); toast.success("Link copied"); }
+                    catch { toast.error("Couldn't copy. Press and hold the link instead."); }
                   }}
                 >
-                  Copy
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-      </div>
-    </DashboardLayout>
+                  <Copy /> Copy link
+                </button>
+              </Panel>
+            )}
+          </div>
+        </div>
+      )}
+    </DashboardPage>
   );
 }
