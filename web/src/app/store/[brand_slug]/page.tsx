@@ -46,7 +46,7 @@ export default function PublicStorePage() {
   if (loading) {
     return (
       <>
-        <Band tone="navy" className="pb-14"><div className="h-28 w-2/3 animate-pulse rounded-3xl bg-white/15 sm:h-40" /></Band>
+        <Band tone="navy" className="pb-14"><div className="h-28 w-2/3 animate-pulse rounded-[28px] bg-white/15 sm:h-40" /></Band>
         <div className={cn("py-12", gutter)}><ShelvesLoading /></div>
       </>
     );

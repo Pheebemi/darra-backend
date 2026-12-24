@@ -1,46 +1,20 @@
 "use client";
-import { useState, useEffect, Suspense } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { FileUp, ImagePlus, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
+import { DashboardPage, Loading } from "@/components/dashboard/dashboard-layout";
+import { Busy, Panel, btn } from "@/components/kit";
+import { LocationAutocomplete } from "@/components/location-autocomplete";
+import { Flat } from "@/components/objects/flat";
+import o from "@/components/objects/objects.module.css";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { LocationAutocomplete } from "@/components/location-autocomplete";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  ArrowLeft,
-  X,
-  Plus,
-  Trash2,
-  Loader2,
-  Image as ImageIcon,
-  FileText,
-  Ticket,
-  Settings,
-  Sparkles,
-} from "lucide-react";
-import { toast } from "sonner";
 import { uploadProductFileToR2 } from "@/lib/api/upload";
-
-interface TicketCategory {
-  id: number;
-  name: string;
-  description: string;
-  color: string;
-}
+import { useAuth } from "@/lib/auth/auth-context";
+import { type Kind, naira, place, shapeOf, typeLabel } from "@/lib/product";
+import { cn, getImageUrl } from "@/lib/utils";
 
 interface TicketType {
   id: number;
@@ -62,38 +36,56 @@ const TICKET_NAME_PRESETS = [
 
 // Sellers list ebooks (PDF / DOCX), audio (MP3) and event tickets.
 // The backend still accepts the older types (zip, video, png) so existing
-// products keep working — they're just no longer offered for new listings.
+// products keep working. They're just no longer offered for new listings.
 const PRODUCT_TYPES = [
-  { label: "eBook (PDF)", value: "pdf" },
-  { label: "eBook (DOCX)", value: "docx" },
-  { label: "Audio (MP3)", value: "mp3" },
-  { label: "Event / Ticket", value: "event" },
+  { value: "event", label: "Event tickets" },
+  { value: "pdf", label: "eBook (PDF)" },
+  { value: "docx", label: "eBook (Word)" },
+  { value: "mp3", label: "Audio (MP3)" },
 ];
 
-function CreateEventInner() {
-  const { user, isAuthenticated, initialized } = useAuth();
+// What fits each object best, so covers are not cropped or padded.
+const COVER_TIP: Record<Kind, string> = {
+  ticket: "A tall picture fits best, like a 1080 × 1350 flyer.",
+  book: "A tall picture fits best, like 1000 × 1500.",
+  disc: "A square picture fits best, like 1000 × 1000.",
+  card: "A tall picture fits best, like 1080 × 1350.",
+};
+
+const ACCEPT: Record<string, string> = { pdf: ".pdf", docx: ".docx", mp3: ".mp3,audio/mpeg" };
+
+/** The date in this device's own time zone, matching the time shown beside it. */
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+function Part({ title, lead, children }: { title: string; lead?: string; children: React.ReactNode }) {
+  return (
+    <Panel>
+      <h2 className="text-2xl font-extrabold leading-tight tracking-[-0.035em] text-ink sm:text-3xl">{title}</h2>
+      {lead && <p className="mt-1.5 text-lg text-body">{lead}</p>}
+      <div className="mt-6 space-y-6">{children}</div>
+    </Panel>
+  );
+}
+
+const Optional = () => <span className="font-normal text-body">(optional)</span>;
+
+function ProductForm() {
+  const { isAuthenticated } = useAuth();
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const editId = searchParams.get("edit"); // product ID when editing
+  const editId = useSearchParams().get("edit"); // product ID when editing
   const isEditing = !!editId;
 
-  const [activeTab, setActiveTab] = useState("details");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("");
-  const [productType, setProductType] = useState("event");
-  // "event" above is just the initial Select value, not a seller choice.
-  // Tracked separately so the AI request can send an empty type until the
-  // seller actually picks one — passing the unconfirmed default through is
-  // what used to get eBooks described as events.
-  const [productTypeConfirmed, setProductTypeConfirmed] = useState(false);
+  const [productType, setProductType] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [eventDate, setEventDate] = useState("");
-  const [eventTime, setEventTime] = useState("");
   const [coverImage, setCoverImage] = useState<File | null>(null);
   const [coverImagePreview, setCoverImagePreview] = useState<string | null>(null);
   const [existingCoverUrl, setExistingCoverUrl] = useState<string | null>(null);
 
+  const [eventDate, setEventDate] = useState("");
+  const [eventTime, setEventTime] = useState("");
   const [eventEndDate, setEventEndDate] = useState("");
   const [eventEndTime, setEventEndTime] = useState("");
   const [venueName, setVenueName] = useState("");
@@ -102,41 +94,21 @@ function CreateEventInner() {
   const [longitude, setLongitude] = useState<number | null>(null);
   const [speakers, setSpeakers] = useState("");
 
-  const [ticketCategories, setTicketCategories] = useState<TicketCategory[]>([]);
   const [newTicketName, setNewTicketName] = useState("");
   const [ticketTypes, setTicketTypes] = useState<TicketType[]>([]);
   const [newTicketPrice, setNewTicketPrice] = useState("");
   const [newTicketQuantity, setNewTicketQuantity] = useState("");
 
-  const [loading, setLoading] = useState(false);
   const [fetchingProduct, setFetchingProduct] = useState(isEditing);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGeneratingDescription, setIsGeneratingDescription] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
-  const [categoriesLoading, setCategoriesLoading] = useState(true);
 
   useEffect(() => {
-    if (initialized && !isAuthenticated) router.push("/login");
-  }, [isAuthenticated, initialized, router]);
-
-  useEffect(() => {
-    if (isAuthenticated) {
-      loadTicketCategories();
-      if (isEditing) fetchProductForEdit();
-    }
-  }, [isAuthenticated]);
-
-  const loadTicketCategories = async () => {
-    try {
-      setCategoriesLoading(true);
-      const res = await fetch("/api/ticket-categories");
-      if (res.ok) setTicketCategories(await res.json());
-    } catch {
-      toast.error("Failed to load ticket categories");
-    } finally {
-      setCategoriesLoading(false);
-    }
-  };
+    if (isAuthenticated && isEditing) fetchProductForEdit();
+    // Only when we learn who is signed in, or a different product is opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, editId]);
 
   const fetchProductForEdit = async () => {
     try {
@@ -158,7 +130,6 @@ function CreateEventInner() {
       setDescription(data.description || "");
       setPrice(data.price?.toString() || "");
       setProductType(data.product_type || "event");
-      setProductTypeConfirmed(true);
 
       if (data.cover_image) {
         setExistingCoverUrl(data.cover_image);
@@ -167,12 +138,12 @@ function CreateEventInner() {
 
       if (data.event_date) {
         const dt = new Date(data.event_date);
-        setEventDate(dt.toISOString().split("T")[0]);
+        setEventDate(localDay(dt));
         setEventTime(dt.toTimeString().slice(0, 5));
       }
       if (data.event_end_date) {
         const dt = new Date(data.event_end_date);
-        setEventEndDate(dt.toISOString().split("T")[0]);
+        setEventEndDate(localDay(dt));
         setEventEndTime(dt.toTimeString().slice(0, 5));
       }
       setVenueName(data.venue_name || "");
@@ -225,12 +196,12 @@ function CreateEventInner() {
       return;
     }
     if (ticketTypes.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
-      toast.error(`You already have a category called "${name}"`);
+      toast.error(`You already have a ticket called "${name}"`);
       return;
     }
     const p = parseFloat(newTicketPrice);
     const q = parseInt(newTicketQuantity);
-    if (p <= 0 || q <= 0) { toast.error("Price and quantity must be > 0"); return; }
+    if (!(p > 0) || !(q > 0)) { toast.error("Price and quantity must be more than 0"); return; }
 
     const preset = TICKET_NAME_PRESETS.find(
       (x) => x.label.toLowerCase() === name.toLowerCase()
@@ -242,7 +213,6 @@ function CreateEventInner() {
     setNewTicketName("");
     setNewTicketPrice("");
     setNewTicketQuantity("");
-    toast.success(`"${name}" added`);
   };
 
   const removeTicketType = (id: number) => {
@@ -250,15 +220,22 @@ function CreateEventInner() {
   };
 
   const validateForm = () => {
-    if (!title.trim()) { toast.error("Please enter a title"); return false; }
-    if (!isEditing && !coverImage) { toast.error("Please select a cover image"); return false; }
+    if (!productType) { toast.error("Pick what you are selling"); return false; }
+    if (!title.trim()) { toast.error("Give it a name"); return false; }
+    if (!isEditing && !coverImage) { toast.error("Add a cover picture"); return false; }
     if (productType === "event") {
-      if (!eventDate || !eventTime) { toast.error("Please provide event date and time"); return false; }
-      if (ticketTypes.length === 0) { toast.error("Please add at least one ticket type"); return false; }
-      const dt = new Date(`${eventDate}T${eventTime}`);
-      if (dt <= new Date()) { toast.error("Event date must be in the future"); return false; }
-    } else {
-      if (!isEditing && !file) { toast.error("Please upload a file"); return false; }
+      if (!eventDate || !eventTime) { toast.error("Add the date and start time"); return false; }
+      if (ticketTypes.length === 0) {
+        toast.error(newTicketName.trim() ? "Press Add ticket to save the one you typed" : "Add at least one kind of ticket");
+        return false;
+      }
+      const start = new Date(`${eventDate}T${eventTime}`);
+      if (start <= new Date()) { toast.error("Event date must be in the future"); return false; }
+      if (!!eventEndDate !== !!eventEndTime) { toast.error("Add both the end date and the end time, or neither"); return false; }
+      if (eventEndDate && new Date(`${eventEndDate}T${eventEndTime}`) <= start) { toast.error("The event ends before it starts. Check the end date."); return false; }
+    } else if (!isEditing && !file) {
+      toast.error("Add the file buyers will get");
+      return false;
     }
     return true;
   };
@@ -276,10 +253,9 @@ function CreateEventInner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: title.trim(),
-          // Empty when the seller hasn't touched the dropdown. The field
-          // defaults to "event", and sending that unconfirmed default is what
-          // used to make eBooks get described as events.
-          product_type: productTypeConfirmed ? productType : "",
+          // Empty until the seller picks one, so nothing is described as the
+          // wrong kind of thing.
+          product_type: productType,
           price: price || "0",
           // Whatever the seller has already written. Sent as the brief so the
           // model polishes their words instead of inventing from a title —
@@ -309,10 +285,10 @@ function CreateEventInner() {
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!validateForm() || isSubmitting) return;
     setIsSubmitting(true);
-    setLoading(true);
 
     try {
       const formData = new FormData();
@@ -370,477 +346,188 @@ function CreateEventInner() {
         throw new Error(err.message || (isEditing ? "Failed to update product" : "Failed to create product"));
       }
 
-      toast.success(isEditing ? "Product updated!" : "Product created!");
-      setTimeout(() => router.push("/dashboard/seller/inventory"), 1200);
+      toast.success(isEditing ? "Saved" : "It's on sale");
+      router.push("/dashboard/seller/inventory");
     } catch (err: any) {
       toast.error(err.message || "Something went wrong");
     } finally {
-      setLoading(false);
       setIsSubmitting(false);
       setUploadPct(null);
     }
   };
 
-  if (!initialized || !isAuthenticated) {
-    return (
-      <DashboardLayout>
-        <div className="flex h-full items-center justify-center">
-          <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        </div>
-      </DashboardLayout>
-    );
-  }
+  const isEvent = productType === "event";
+  const shape = shapeOf(productType || "event");
+  const types = isEditing && productType && !PRODUCT_TYPES.some((t) => t.value === productType)
+    ? [...PRODUCT_TYPES, { value: productType, label: typeLabel(productType) }]
+    : PRODUCT_TYPES;
+  const seats = ticketTypes.reduce((n, t) => n + t.quantity, 0);
+  const value = ticketTypes.reduce((n, t) => n + t.price * t.quantity, 0);
+  const today = localDay(new Date());
+  const when = eventDate && eventTime
+    ? new Date(`${eventDate}T${eventTime}`).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true })
+    : null;
+  const lowest = isEvent ? (ticketTypes.length ? Math.min(...ticketTypes.map((t) => t.price)) : null) : price ? Number(price) : null;
 
-  if ((user?.user_type || "buyer").toLowerCase() !== "seller") {
-    router.push("/dashboard/buyer");
-    return null;
-  }
-
-  if (fetchingProduct) {
-    return (
-      <DashboardLayout>
-        <div className="p-6 space-y-4 max-w-4xl">
-          <Skeleton className="h-8 w-48" />
-          <Skeleton className="h-4 w-72" />
-          <div className="grid gap-6 lg:grid-cols-3 mt-6">
-            <div className="lg:col-span-2 space-y-4">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-32 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
-            <Skeleton className="h-48 w-full" />
-          </div>
-        </div>
-      </DashboardLayout>
-    );
-  }
-
-  const totalTickets = ticketTypes.reduce((s, t) => s + t.quantity, 0);
-  const totalRevenue = ticketTypes.reduce((s, t) => s + t.price * t.quantity, 0);
+  const save = (
+    <button type="submit" disabled={isSubmitting} className={cn(btn({ size: "lg" }), "w-full")}>
+      <Busy on={isSubmitting} label={uploadPct !== null ? `Uploading ${uploadPct}%` : "Saving"}>{isEditing ? "Save changes" : "Put it on sale"}</Busy>
+    </button>
+  );
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-5xl p-6 sm:p-8">
-        {/* Header */}
-        <div className="mb-8">
-          <button
-            onClick={() => router.back()}
-            className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-body transition-colors hover:text-accent-link"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back
-          </button>
-          <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Catalog</p>
-          <h1 className="text-2xl font-semibold text-ink sm:text-3xl">
-            {isEditing ? "Edit Product" : "Add Product"}
-          </h1>
-          <p className="mt-1 text-sm text-body">
-            {isEditing ? "Update your product details" : "Set up your product details and pricing"}
-          </p>
-        </div>
+    <DashboardPage role="seller" title={isEditing ? "Edit product" : "Add a product"} back={{ href: "/dashboard/seller/inventory", label: "Products" }}>
+      {fetchingProduct ? <Loading rows={5} /> : (
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="space-y-5">
+            <Part title="What are you selling?">
+              <div role="radiogroup" aria-label="Kind of product" className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {types.map((t) => {
+                  const on = productType === t.value;
+                  return (
+                    <button
+                      key={t.value} type="button" role="radio" aria-checked={on}
+                      onClick={() => { setProductType(t.value); if (t.value !== productType) setFile(null); }}
+                      className={cn("flex flex-col items-center gap-3 rounded-[20px] border-2 px-2 pb-4 pt-5 font-bold leading-tight transition-colors", on ? "border-brand-500 bg-brand-soft text-accent-link" : "border-line-strong text-ink hover:border-brand-300")}
+                    >
+                      <span className={cn(o.slot, "h-24 w-24")} aria-hidden="true"><Flat art={{ title: "", cover: null }} shape={shapeOf(t.value)} /></span>
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </Part>
 
-        <div className="grid gap-6 lg:grid-cols-3">
-          {/* Main */}
-          <div className="lg:col-span-2">
-            <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-              <TabsList className="grid w-full grid-cols-3">
-                <TabsTrigger value="details" className="flex items-center gap-1.5">
-                  <Settings className="h-3.5 w-3.5" />Details
-                </TabsTrigger>
-                <TabsTrigger value="tickets" className="flex items-center gap-1.5" disabled={productType !== "event"}>
-                  <Ticket className="h-3.5 w-3.5" />Tickets
-                </TabsTrigger>
-                <TabsTrigger value="media" className="flex items-center gap-1.5">
-                  <ImageIcon className="h-3.5 w-3.5" />Media
-                </TabsTrigger>
-              </TabsList>
+            <Part title="The basics">
+              <div>
+                <Label htmlFor="title" className="mb-2">Name</Label>
+                <Input id="title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isEvent ? "Name of the event" : "Name of the product"} />
+              </div>
+              {!isEvent && (
+                <div>
+                  <Label htmlFor="price" className="mb-2">Price in naira</Label>
+                  <Input id="price" type="number" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0 for free" step="0.01" min="0" />
+                  {Number(price) > 0 && <p className="mt-2 text-body">You get {naira(Number(price) * 0.96)} per sale, after Darra&apos;s 4%.</p>}
+                </div>
+              )}
+              <div>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+                  <Label htmlFor="description">Description</Label>
+                  <button type="button" onClick={handleGenerateDescription} disabled={isGeneratingDescription || !title.trim()} className={btn({ tone: "soft", size: "sm" })}>
+                    <Busy on={isGeneratingDescription} label="Writing"><Sparkles /> {description.trim() ? "Rewrite with AI" : "Write it with AI"}</Busy>
+                  </button>
+                </div>
+                <Textarea id="description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What is it, and who is it for?" rows={5} />
+                <p className="mt-2 text-body">{!title.trim() ? "Add a name first to use AI." : description.trim() ? "AI rewrites what you have, keeping your facts. Read it before you save." : "AI only knows what you type here, so read it before you save."}</p>
+              </div>
+            </Part>
 
-              {/* Details tab */}
-              <TabsContent value="details" className="space-y-4">
-                <Card className="shadow-none">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-softer">
-                        <Settings className="h-5 w-5 text-accent-link" />
-                      </div>
-                      <CardTitle className="text-lg font-semibold text-ink">Basic Information</CardTitle>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="title" className="text-sm font-medium text-strong">Title *</Label>
-                      <Input id="title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Product title" className="h-11" />
-                    </div>
+            {isEvent && (
+              <>
+                <Part title="When and where">
+                  <div className="grid grid-cols-2 items-end gap-4">
+                    <div><Label htmlFor="eventDate" className="mb-2">Date</Label><Input id="eventDate" type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} min={today} /></div>
+                    <div><Label htmlFor="eventTime" className="mb-2">Starts</Label><Input id="eventTime" type="time" value={eventTime} onChange={(e) => setEventTime(e.target.value)} /></div>
+                    <div><Label htmlFor="eventEndDate" className="mb-2 flex-wrap">End date <Optional /></Label><Input id="eventEndDate" type="date" value={eventEndDate} onChange={(e) => setEventEndDate(e.target.value)} min={eventDate || today} /></div>
+                    <div><Label htmlFor="eventEndTime" className="mb-2 flex-wrap">Ends <Optional /></Label><Input id="eventEndTime" type="time" value={eventEndTime} onChange={(e) => setEventEndTime(e.target.value)} /></div>
+                  </div>
+                  <div><Label htmlFor="venueName" className="mb-2">Venue</Label><Input id="venueName" value={venueName} onChange={(e) => setVenueName(e.target.value)} placeholder="Name of the hall or place" /></div>
+                  <LocationAutocomplete value={location} latitude={latitude} longitude={longitude} onChange={(loc, lat, lon) => { setLocation(loc); setLatitude(lat); setLongitude(lon); }} />
+                  <div>
+                    <Label htmlFor="speakers" className="mb-2">Speakers or guests <Optional /></Label>
+                    <Textarea id="speakers" value={speakers} onChange={(e) => setSpeakers(e.target.value)} placeholder="One name on each line" rows={3} />
+                  </div>
+                </Part>
 
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="productType" className="text-sm font-medium text-strong">Product Type</Label>
-                        <Select
-                          value={productType}
-                          onValueChange={(value) => { setProductType(value); setProductTypeConfirmed(true); }}
-                        >
-                          <SelectTrigger className="h-11 w-full">
-                            <SelectValue placeholder="Select type" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {PRODUCT_TYPES.map((pt) => (
-                              <SelectItem key={pt.value} value={pt.value}>{pt.label}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      {productType !== "event" && (
-                        <div className="space-y-1.5">
-                          <Label htmlFor="price" className="text-sm font-medium text-strong">Price (₦)</Label>
-                          <Input id="price" type="number" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="0.00" step="0.01" min="0" className="h-11" />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-3">
-                        <Label htmlFor="description" className="text-sm font-medium text-strong">Description</Label>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={handleGenerateDescription}
-                          disabled={isGeneratingDescription || !title.trim()}
-                          title={
-                            !title.trim()
-                              ? "Add a product title first"
-                              : description.trim()
-                                ? "Rewrite what you've written into polished copy"
-                                : "Generate a description with AI"
-                          }
-                        >
-                          {isGeneratingDescription ? <Loader2 className="animate-spin" /> : <Sparkles />}
-                          {isGeneratingDescription
-                            ? "Generating..."
-                            : description.trim()
-                              ? "Rewrite with AI"
-                              : "Generate with AI"}
-                        </Button>
-                      </div>
-                      <Textarea id="description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe your product..." rows={4} />
-                      {/* A title attribute on a disabled button is easy to
-                          miss, so say why it's inactive in the open. */}
-                      {!!description.trim() && (
-                        <p className="text-xs text-faint">
-                          AI will rewrite what you&apos;ve written, keeping your facts.
-                        </p>
-                      )}
-                    </div>
-
-                    {productType === "event" && (
-                      <div className="space-y-4">
-                        <div className="grid gap-4 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                            <Label htmlFor="eventDate" className="text-sm font-medium text-strong">Start Date *</Label>
-                            <Input id="eventDate" type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} min={new Date().toISOString().split("T")[0]} className="h-11" />
+                <Part title="Tickets" lead={ticketTypes.length ? `${seats.toLocaleString("en-NG")} ${seats === 1 ? "seat" : "seats"}, worth ${naira(value)} if they all sell` : "Add each kind of ticket you want to sell."}>
+                  {ticketTypes.length > 0 && (
+                    <ul className="border-t-2 border-line-strong">
+                      {ticketTypes.map((t) => (
+                        <li key={t.id} className="flex items-center justify-between gap-4 border-b-2 border-line-strong py-4">
+                          <div className="min-w-0">
+                            <p className="text-xl font-bold leading-tight text-ink [overflow-wrap:anywhere]">{t.name}</p>
+                            <p className="mt-0.5 text-body">{t.quantity.toLocaleString("en-NG")} to sell</p>
                           </div>
-                          <div className="space-y-1.5">
-                            <Label htmlFor="eventTime" className="text-sm font-medium text-strong">Start Time *</Label>
-                            <Input id="eventTime" type="time" value={eventTime} onChange={(e) => setEventTime(e.target.value)} className="h-11" />
+                          <div className="flex shrink-0 items-center gap-3">
+                            <p className="text-xl font-extrabold tabular-nums text-ink">{naira(t.price)}</p>
+                            <button type="button" onClick={() => removeTicketType(t.id)} aria-label={`Remove ${t.name}`} className={btn({ tone: "danger", size: "icon" })}><Trash2 /></button>
                           </div>
-                        </div>
-                        <div className="grid gap-4 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                            <Label htmlFor="eventEndDate" className="text-sm font-medium text-strong">End Date</Label>
-                            <Input id="eventEndDate" type="date" value={eventEndDate} onChange={(e) => setEventEndDate(e.target.value)} min={eventDate || new Date().toISOString().split("T")[0]} className="h-11" />
-                          </div>
-                          <div className="space-y-1.5">
-                            <Label htmlFor="eventEndTime" className="text-sm font-medium text-strong">End Time</Label>
-                            <Input id="eventEndTime" type="time" value={eventEndTime} onChange={(e) => setEventEndTime(e.target.value)} className="h-11" />
-                          </div>
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label htmlFor="venueName" className="text-sm font-medium text-strong">Venue Name</Label>
-                          <Input id="venueName" value={venueName} onChange={(e) => setVenueName(e.target.value)} placeholder="e.g. Taraba State Event Centre" className="h-11" />
-                        </div>
-                        <LocationAutocomplete
-                          value={location}
-                          latitude={latitude}
-                          longitude={longitude}
-                          onChange={(loc, lat, lon) => { setLocation(loc); setLatitude(lat); setLongitude(lon); }}
-                        />
-                        <div className="space-y-1.5">
-                          <Label htmlFor="speakers" className="text-sm font-medium text-strong">Speakers / Guests</Label>
-                          <Textarea id="speakers" value={speakers} onChange={(e) => setSpeakers(e.target.value)} placeholder={"One speaker per line:\nJohn Doe\nJane Smith"} rows={3} />
-                          <p className="text-[11px] text-muted-foreground">Enter one speaker or guest per line</p>
-                        </div>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              </TabsContent>
-
-              {/* Tickets tab */}
-              <TabsContent value="tickets" className="space-y-4">
-                <Card className="shadow-none">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-softer">
-                        <Ticket className="h-5 w-5 text-accent-link" />
-                      </div>
-                      <div>
-                        <CardTitle className="text-lg font-semibold text-ink">Ticket Configuration</CardTitle>
-                        <CardDescription className="text-sm text-body">Add ticket tiers with different prices and quantities</CardDescription>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {/* Add form */}
-                    <div className="space-y-3 rounded-2xl bg-brand-soft p-4">
-                      <p className="text-xs font-medium">Add Ticket Type</p>
-                      <div className="space-y-1.5">
-                        <Label className="text-sm font-medium text-strong">Category name *</Label>
-                        <Input
-                          value={newTicketName}
-                          onChange={(e) => setNewTicketName(e.target.value)}
-                          placeholder="e.g. Regular, VIP, Table for 2"
-                          maxLength={100}
-                          className="h-11"
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") { e.preventDefault(); addTicketType(); }
-                          }}
-                        />
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {TICKET_NAME_PRESETS.map((p) => (
-                            <button
-                              key={p.label}
-                              type="button"
-                              onClick={() => setNewTicketName(p.label)}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface px-2.5 py-1 text-xs text-body transition-colors hover:border-brand-300 hover:bg-brand-soft"
-                            >
-                              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} />
-                              {p.label}
-                            </button>
-                          ))}
-                        </div>
-                        <p className="text-xs text-subtle">
-                          Name these however you like — they only apply to this event.
-                        </p>
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="space-y-1.5">
-                          <Label className="text-sm font-medium text-strong">Price (₦) *</Label>
-                          <Input type="number" value={newTicketPrice} onChange={(e) => setNewTicketPrice(e.target.value)} placeholder="0.00" min="0" step="0.01" className="h-11" />
-                        </div>
-                        <div className="space-y-1.5">
-                          <Label className="text-sm font-medium text-strong">Quantity *</Label>
-                          <Input type="number" value={newTicketQuantity} onChange={(e) => setNewTicketQuantity(e.target.value)} placeholder="0" min="1" className="h-11" />
-                        </div>
-                      </div>
-                      <Button size="sm" className="w-full h-8 text-xs" onClick={addTicketType} disabled={!newTicketName.trim() || !newTicketPrice || !newTicketQuantity}>
-                        <Plus className="mr-1.5 h-3.5 w-3.5" />Add Category
-                      </Button>
-                    </div>
-
-                    {/* Existing types */}
-                    {ticketTypes.length > 0 ? (
-                      <div className="space-y-2">
-                        <p className="text-xs font-medium text-muted-foreground">Ticket Types ({ticketTypes.length})</p>
-                        {ticketTypes.map((t) => (
-                          <div key={t.id} className="flex items-center justify-between rounded-2xl border border-line bg-page-soft p-4">
-                            <div className="flex items-center gap-3">
-                              <Badge className="text-[10px]" style={{ backgroundColor: t.color }}>{t.name}</Badge>
-                              <div>
-                                <p className="text-sm font-semibold">₦{t.price.toLocaleString()}</p>
-                                <p className="text-xs text-muted-foreground">{t.quantity} available</p>
-                              </div>
-                            </div>
-                            <button onClick={() => removeTicketType(t.id)} className="text-muted-foreground hover:text-destructive transition-colors">
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="space-y-4 rounded-[20px] bg-brand-soft p-4 sm:p-5">
+                    <div>
+                      <Label htmlFor="ticketName" className="mb-2">Ticket name</Label>
+                      <Input id="ticketName" value={newTicketName} onChange={(e) => setNewTicketName(e.target.value)} maxLength={100} placeholder="Regular, VIP, Table for 2…" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTicketType(); } }} />
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {TICKET_NAME_PRESETS.map((p) => (
+                          <button key={p.label} type="button" onClick={() => setNewTicketName(p.label)} className="min-h-10 rounded-full bg-surface px-4 font-bold text-ink hover:bg-brand-500 hover:text-white">{p.label}</button>
                         ))}
                       </div>
-                    ) : (
-                      <div className="rounded-2xl border border-dashed border-brand-200 py-8 text-center">
-                        <Ticket className="mx-auto h-7 w-7 text-muted-foreground/40" />
-                        <p className="mt-2 text-xs text-muted-foreground">No ticket types yet</p>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              </TabsContent>
-
-              {/* Media tab */}
-              <TabsContent value="media" className="space-y-4">
-                <Card className="shadow-none">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-softer">
-                        <ImageIcon className="h-5 w-5 text-accent-link" />
-                      </div>
-                      <CardTitle className="text-lg font-semibold text-ink">Media & Files</CardTitle>
                     </div>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    {/* Cover image */}
-                    <div className="space-y-2">
-                      <div>
-                        <Label className="text-sm font-medium text-strong">Cover Image {!isEditing && "*"}</Label>
-                        <p className="text-xs text-body">16:9 recommended · max 500KB</p>
-                      </div>
-                      {/* Dropzone-style preview/upload */}
-                      <label className="relative block cursor-pointer">
-                        <input type="file" accept="image/*" onChange={handleCoverImageChange} className="sr-only" />
-                        <div className="relative h-44 w-full overflow-hidden rounded-2xl border-2 border-dashed border-brand-200 bg-brand-soft/50 transition-colors hover:border-brand-400 hover:bg-brand-soft">
-                          {coverImagePreview ? (
-                            <img src={coverImagePreview} alt="Preview" className="h-full w-full object-cover" />
-                          ) : (
-                            <div className="flex h-full flex-col items-center justify-center gap-2">
-                              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-softer">
-                                <ImageIcon className="h-6 w-6 text-accent-link" />
-                              </div>
-                              <p className="text-sm font-medium text-ink">Click to upload cover image</p>
-                              <p className="text-xs text-subtle">JPG or PNG · up to 500KB</p>
-                            </div>
-                          )}
-                          {coverImagePreview && (
-                            <span className="absolute bottom-2 right-2 rounded-full bg-ink/70 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm">
-                              Change
-                            </span>
-                          )}
-                        </div>
-                      </label>
-                      {coverImagePreview && (
-                        <button
-                          type="button"
-                          className="text-xs font-medium text-err hover:underline"
-                          onClick={() => { setCoverImage(null); setCoverImagePreview(null); setExistingCoverUrl(null); }}
-                        >
-                          Remove image
-                        </button>
-                      )}
-                      {isEditing && existingCoverUrl && !coverImage && (
-                        <p className="text-xs text-muted-foreground">Current image shown above. Upload a new one to replace it.</p>
-                      )}
+                    <div className="grid grid-cols-2 gap-4">
+                      <div><Label htmlFor="ticketPrice" className="mb-2">Price (₦)</Label><Input id="ticketPrice" type="number" inputMode="decimal" min="0" step="0.01" value={newTicketPrice} onChange={(e) => setNewTicketPrice(e.target.value)} /></div>
+                      <div><Label htmlFor="ticketQuantity" className="mb-2">How many</Label><Input id="ticketQuantity" type="number" inputMode="numeric" min="1" value={newTicketQuantity} onChange={(e) => setNewTicketQuantity(e.target.value)} /></div>
                     </div>
-
-                    {/* Product file */}
-                    {productType !== "event" && (
-                      <div className="space-y-2">
-                        <Label className="text-sm font-medium text-strong">Product File {!isEditing && "*"}</Label>
-                        <Input
-                          type="file"
-                          onChange={handleFileChange}
-                          accept={productType === "pdf" ? ".pdf" : productType === "docx" ? ".docx" : productType === "mp3" ? ".mp3,audio/mpeg" : "*"}
-                          className="h-9 cursor-pointer text-xs"
-                        />
-                        {file && (
-                          <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2">
-                            <FileText className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-xs font-medium">{file.name}</p>
-                              <p className="text-[11px] text-muted-foreground">{(file.size / (1024 * 1024)).toFixed(2)} MB</p>
-                            </div>
-                            <button onClick={() => setFile(null)} className="text-muted-foreground hover:text-destructive transition-colors">
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        )}
-                        {isEditing && !file && (
-                          <p className="text-xs text-muted-foreground">Leave empty to keep the existing file.</p>
-                        )}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              </TabsContent>
-            </Tabs>
-          </div>
-
-          {/* Sidebar */}
-          <div className="space-y-4">
-            {/* Summary */}
-            {productType === "event" && (
-              <Card className="shadow-none">
-                <CardHeader className="px-4 pt-4 pb-2">
-                  <CardTitle className="text-xs font-medium text-muted-foreground">Summary</CardTitle>
-                </CardHeader>
-                <CardContent className="px-4 pb-4 space-y-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Ticket types</span>
-                    <span className="font-medium">{ticketTypes.length}</span>
+                    <button type="button" onClick={addTicketType} disabled={!newTicketName.trim() || !newTicketPrice || !newTicketQuantity} className={btn()}><Plus /> Add ticket</button>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Total tickets</span>
-                    <span className="font-medium">{totalTickets}</span>
-                  </div>
-                  {totalRevenue > 0 && (
-                    <div className="flex justify-between border-t pt-2">
-                      <span className="text-muted-foreground">Potential revenue</span>
-                      <span className="font-semibold text-primary">₦{totalRevenue.toLocaleString()}</span>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+                </Part>
+              </>
             )}
 
-            {/* Progress checklist */}
-            <Card className="shadow-none">
-              <CardHeader className="px-4 pt-4 pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">Checklist</CardTitle>
-              </CardHeader>
-              <CardContent className="px-4 pb-4 space-y-2">
-                {[
-                  { label: "Title", done: !!title.trim() },
-                  { label: "Cover image", done: !!(coverImage || existingCoverUrl) },
-                  { label: "Product type", done: !!productType },
-                  { label: "Ticket tiers", done: productType !== "event" || ticketTypes.length > 0 },
-                  { label: "Event date & time", done: productType !== "event" || (!!eventDate && !!eventTime) },
-                ].map(({ label, done }) => (
-                  <div key={label} className="flex items-center gap-2">
-                    <div className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold ${done ? "bg-brand-500 text-white" : "border border-line-strong text-faint"}`}>
-                      {done ? "✓" : ""}
-                    </div>
-                    <span className={`text-xs ${done ? "text-foreground" : "text-muted-foreground"}`}>{label}</span>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
+            <Part title="Cover picture" lead={`${COVER_TIP[shape]} Up to 500 KB.`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className={btn({ tone: coverImagePreview ? "soft" : "blue" })}>
+                  <ImagePlus /> {coverImagePreview ? "Change picture" : "Add a picture"}
+                  <input type="file" accept="image/*" onChange={(e) => { handleCoverImageChange(e); e.target.value = ""; }} className="sr-only" />
+                </label>
+                {coverImage && (
+                  <button type="button" onClick={() => { setCoverImage(null); setCoverImagePreview(existingCoverUrl); }} className={btn({ tone: "quiet" })}>Undo</button>
+                )}
+              </div>
+            </Part>
 
-            {/* Actions */}
-            <Card className="shadow-none">
-              <CardContent className="p-4 space-y-2">
-                <Button onClick={handleSubmit} disabled={loading || isSubmitting} className="w-full">
-                  {loading || isSubmitting ? (
-                    <>
-                      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-                      {uploadPct !== null
-                        ? `Uploading file... ${uploadPct}%`
-                        : isEditing ? "Saving..." : "Creating..."}
-                    </>
-                  ) : (
-                    isEditing ? "Save Changes" : "Create Product"
-                  )}
-                </Button>
-                <Button variant="outline" className="w-full" onClick={() => router.back()} disabled={loading || isSubmitting}>
-                  Cancel
-                </Button>
-              </CardContent>
-            </Card>
+            {!isEvent && productType && (
+              <Part title="The file" lead={isEditing ? "Leave this alone to keep the file buyers already get." : "What buyers download after they pay. Up to 50 MB."}>
+                {file ? (
+                  <div className="flex items-center justify-between gap-4 rounded-[20px] bg-brand-soft py-3 pl-5 pr-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-lg font-bold text-ink">{file.name}</p>
+                      <p className="text-body">{(file.size / (1024 * 1024)).toFixed(2)} MB</p>
+                    </div>
+                    <button type="button" onClick={() => setFile(null)} aria-label="Remove the file" className={btn({ tone: "quiet", size: "icon" })}><X /></button>
+                  </div>
+                ) : (
+                  <label className={btn({ tone: isEditing ? "soft" : "blue" })}>
+                    <FileUp /> {isEditing ? "Replace the file" : "Choose the file"}
+                    <input type="file" accept={ACCEPT[productType] ?? "*"} onChange={(e) => { handleFileChange(e); e.target.value = ""; }} className="sr-only" />
+                  </label>
+                )}
+              </Part>
+            )}
           </div>
-        </div>
-      </div>
-    </DashboardLayout>
+
+          {/* What buyers will see, as it is filled in. */}
+          <aside className="rounded-[28px] bg-brand-600 p-6 text-white sm:p-8 xl:sticky xl:top-10">
+            <div className={cn(o.slot, "h-60 xl:h-[min(46svh,420px)]")}>
+              <Flat art={{ title: title.trim() || "Your title", cover: coverImagePreview ? getImageUrl(coverImagePreview) : null, when, where: place(location) }} shape={shape} />
+            </div>
+            <p className="mt-6 line-clamp-2 text-2xl font-extrabold leading-tight tracking-[-0.035em] [overflow-wrap:anywhere]">{title.trim() || "Your title"}</p>
+            <p className="mt-1 text-xl font-bold tabular-nums text-brand-100">{lowest === null ? "No price yet" : lowest > 0 ? `${isEvent && ticketTypes.length > 1 ? "From " : ""}${naira(lowest)}` : "Free"}</p>
+            <div className="mt-6 hidden xl:block [&_button]:bg-white [&_button]:text-ink-dark [&_button:hover]:bg-brand-100">{save}</div>
+          </aside>
+          <div className="xl:hidden">{save}</div>
+        </form>
+      )}
+    </DashboardPage>
   );
 }
 
-export default function CreateEventPage() {
+export default function CreateProductPage() {
   return (
-    <Suspense fallback={
-      <DashboardLayout>
-        <div className="flex h-full items-center justify-center">
-          <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        </div>
-      </DashboardLayout>
-    }>
-      <CreateEventInner />
+    <Suspense fallback={<div className="min-h-svh bg-brand-600" />}>
+      <ProductForm />
     </Suspense>
   );
 }

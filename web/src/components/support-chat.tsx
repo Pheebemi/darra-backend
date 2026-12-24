@@ -1,8 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import {
-  MessageCircle, X, Send, Loader2, ArrowLeft, CheckCircle2, UserRound,
-} from "lucide-react";
+import { ArrowLeft, Loader2, MessageCircle, Send, UserRound, X } from "lucide-react";
+import { btn, Busy } from "@/components/kit";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth/auth-context";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -125,68 +128,51 @@ export function SupportChat() {
 
   return (
     <>
-      {/* Launcher */}
       <button
+        type="button"
         onClick={() => setOpen(!open)}
         aria-label={open ? "Close support chat" : "Open support chat"}
-        className="fixed bottom-5 right-5 z-1000 flex h-14 w-14 items-center justify-center rounded-full bg-brand-500 text-white shadow-lg transition-transform hover:bg-brand-600 active:scale-95"
+        aria-expanded={open}
+        className="fixed bottom-5 right-5 z-1000 grid size-14 place-items-center rounded-full bg-ink-dark text-white shadow-[0_0_0_3px_rgb(255_255_255/.9),0_14px_30px_rgb(6_14_83/.35)] transition hover:bg-brand-600 active:scale-95"
       >
-        {open ? <X className="h-6 w-6" /> : <MessageCircle className="h-6 w-6" />}
+        {open ? <X className="size-6" /> : <MessageCircle className="size-6" />}
       </button>
 
-      {/* Panel: z-1000 clears the sticky site header (z-999), and the height
-          leaves room for it so on short screens the top of the panel stops
-          below the header instead of tucking under it. */}
+      {/* z-1000 clears the floating nav, and the height stops the panel's top
+          below it on short screens. */}
       {open && (
-        <div className="fixed bottom-24 right-5 z-1000 flex h-[min(560px,calc(100dvh-11rem))] w-[min(380px,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-3xl border border-line-strong bg-surface shadow-2xl">
-
-          {/* Header */}
-          <div className="flex items-center gap-3 bg-brand-950 px-5 py-4">
+        <section aria-label="Darra support" className="fixed bottom-24 right-5 z-1000 flex h-[min(600px,calc(100dvh-11rem))] w-[min(400px,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-[28px] bg-surface shadow-[0_30px_80px_rgb(6_14_83/.35)] dark:outline-2 dark:outline-line-strong">
+          <div className="flex items-center gap-3 bg-brand-600 px-5 py-4 text-white">
             {view !== "chat" && (
-              <button
-                onClick={() => setView("chat")}
-                className="text-brand-200 transition-colors hover:text-white"
-                aria-label="Back to chat"
-              >
-                <ArrowLeft className="h-4 w-4" />
+              <button type="button" onClick={() => setView("chat")} aria-label="Back to chat" className="-ml-2 grid size-11 place-items-center rounded-full hover:bg-white/15">
+                <ArrowLeft className="size-5" />
               </button>
             )}
-            <div className="flex-1">
-              <p className="text-sm font-semibold text-white">
-                {view === "chat" ? "Darra support" : view === "handoff" ? "Talk to a human" : "Message sent"}
+            <div className="min-w-0 flex-1">
+              <p className="text-2xl font-extrabold leading-tight tracking-[-0.035em]">
+                {view === "chat" ? "Need a hand?" : view === "handoff" ? "Talk to a person" : "Message sent"}
               </p>
-              <p className="text-xs text-brand-200/70">
-                {view === "chat" ? "Answers are AI-generated" : "We reply by email"}
+              <p className="text-[0.9375rem] text-brand-100">
+                {view === "chat" ? "AI answers first. A person can take over." : "We reply by email."}
               </p>
             </div>
           </div>
 
-          {/* Chat */}
           {view === "chat" && (
             <>
-              <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto bg-page px-4 py-4">
+              <div ref={scrollRef} aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-page px-4 py-5">
                 {messages.map((m, i) => (
-                  <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-                    <div
-                      className={`max-w-[85%] min-w-0 whitespace-pre-wrap wrap-break-word rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
-                        m.role === "user"
-                          ? "bg-brand-500 text-white"
-                          : "border border-line bg-surface text-strong"
-                      }`}
-                    >
+                  <div key={i} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
+                    <div className={cn("min-w-0 max-w-[88%] whitespace-pre-wrap wrap-break-word rounded-[20px] px-4 py-3 leading-snug", m.role === "user" ? "bg-brand-500 text-white" : "bg-surface text-strong")}>
                       {m.content}
                     </div>
                   </div>
                 ))}
 
                 {messages.length === 1 && !thinking && (
-                  <div className="space-y-2 pt-1">
+                  <div className="flex flex-col items-start gap-2 pt-1">
                     {SUGGESTIONS.map((s) => (
-                      <button
-                        key={s}
-                        onClick={() => send(s)}
-                        className="block w-full rounded-2xl border border-brand-200 bg-surface px-3.5 py-2 text-left text-xs text-accent-link transition-colors hover:bg-brand-soft"
-                      >
+                      <button key={s} type="button" onClick={() => send(s)} className="min-h-11 rounded-[20px] bg-brand-softer px-4 py-2 text-left font-bold leading-snug text-accent-link transition-colors hover:bg-brand-500 hover:text-white">
                         {s}
                       </button>
                     ))}
@@ -195,126 +181,46 @@ export function SupportChat() {
 
                 {thinking && (
                   <div className="flex justify-start">
-                    <div className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-sm text-subtle">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> Thinking...
+                    <div className="flex items-center gap-2 rounded-[20px] bg-surface px-4 py-3 text-body">
+                      <Loader2 className="size-4 animate-spin" /> Thinking
                     </div>
                   </div>
                 )}
 
-                {error && (
-                  <div className="rounded-2xl bg-err-soft px-3.5 py-2.5 text-xs text-err">
-                    {error}
-                  </div>
-                )}
+                {error && <p role="alert" className="rounded-[20px] bg-err-soft px-4 py-3 text-err">{error}</p>}
               </div>
 
-              {/* Handoff prompt */}
-              <button
-                onClick={openHandoff}
-                className="flex items-center justify-center gap-1.5 border-t border-line bg-surface py-2.5 text-xs font-medium text-accent-link transition-colors hover:bg-brand-soft"
-              >
-                <UserRound className="h-3.5 w-3.5" />
-                Didn't help? Talk to a human
-              </button>
-
-              {/* Composer */}
-              <form
-                onSubmit={(e) => { e.preventDefault(); send(input); }}
-                className="flex items-center gap-2 border-t border-line bg-surface p-3"
-              >
-                <input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder="Ask a question..."
-                  maxLength={1000}
-                  className="h-10 flex-1 rounded-full border border-line-strong bg-surface px-4 text-sm outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-300"
-                />
-                <button
-                  type="submit"
-                  disabled={!input.trim() || thinking}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white transition-colors hover:bg-brand-600 disabled:opacity-40"
-                  aria-label="Send"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
+              <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="flex items-center gap-2 px-3 pt-3">
+                <Input value={input} onChange={(e) => setInput(e.target.value)} aria-label="Your question" placeholder="Ask a question" maxLength={1000} className="rounded-full px-5" />
+                <button type="submit" disabled={!input.trim() || thinking} aria-label="Send" className={cn(btn({ size: "icon" }), "size-12")}><Send /></button>
               </form>
+              <button type="button" onClick={openHandoff} className={cn(btn({ tone: "quiet", size: "sm" }), "mx-3 my-1.5")}>
+                <UserRound /> Talk to a person instead
+              </button>
             </>
           )}
 
-          {/* Handoff form */}
           {view === "handoff" && (
-            <form onSubmit={submitHandoff} className="flex-1 space-y-3 overflow-y-auto bg-page px-4 py-4">
-              <p className="text-xs leading-relaxed text-body">
-                Leave your details and we'll email you back. Your chat so far is
-                included so you don't have to explain twice.
-              </p>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-body">Name</label>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your name"
-                  className="h-10 w-full rounded-xl border border-line-strong bg-surface px-3 text-sm outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-300"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-body">Email</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="h-10 w-full rounded-xl border border-line-strong bg-surface px-3 text-sm outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-300"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-body">What do you need help with?</label>
-                <textarea
-                  value={details}
-                  onChange={(e) => setDetails(e.target.value)}
-                  rows={4}
-                  placeholder="Tell us what happened..."
-                  className="w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-300"
-                />
-              </div>
-
-              {formError && (
-                <p className="rounded-xl bg-err-soft px-3 py-2 text-xs text-err">{formError}</p>
-              )}
-
-              <button
-                type="submit"
-                disabled={sending}
-                className="flex w-full items-center justify-center gap-2 rounded-full bg-brand-500 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-600 disabled:opacity-50"
-              >
-                {sending ? (<><Loader2 className="h-4 w-4 animate-spin" /> Sending...</>) : "Send message"}
-              </button>
+            <form onSubmit={submitHandoff} className="flex-1 space-y-4 overflow-y-auto bg-page px-5 py-5">
+              <p className="text-body">Your chat so far comes with it, so you don&apos;t have to explain twice.</p>
+              <div><Label htmlFor="support-name" className="mb-2">Name</Label><Input id="support-name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /></div>
+              <div><Label htmlFor="support-email" className="mb-2">Email</Label><Input id="support-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+              <div><Label htmlFor="support-details" className="mb-2">What went wrong?</Label><Textarea id="support-details" value={details} onChange={(e) => setDetails(e.target.value)} rows={4} /></div>
+              {formError && <p role="alert" className="rounded-[20px] bg-err-soft px-4 py-3 text-err">{formError}</p>}
+              <button type="submit" disabled={sending} className={cn(btn(), "w-full")}><Busy on={sending} label="Sending">Send message</Busy></button>
             </form>
           )}
 
-          {/* Sent */}
           {view === "sent" && (
-            <div className="flex flex-1 flex-col items-center justify-center bg-page px-6 text-center">
-              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-ok-soft">
-                <CheckCircle2 className="h-7 w-7 text-ok" />
-              </div>
-              <p className="mb-1 font-semibold text-ink">Message sent</p>
-              <p className="mb-6 text-sm text-body">
-                We'll reply to <span className="font-medium text-ink">{email}</span> as
-                soon as we can.
+            <div className="flex flex-1 flex-col items-start justify-center bg-page px-6">
+              <p className="text-4xl font-extrabold leading-none tracking-[-0.045em] text-ink">We&apos;ve got it.</p>
+              <p className="mb-7 mt-4 text-lg leading-snug text-body [overflow-wrap:anywhere]">
+                We&apos;ll reply to <span className="font-bold text-ink">{email}</span> as soon as we can.
               </p>
-              <button
-                onClick={reset}
-                className="rounded-full border border-brand-500 px-5 py-2 text-sm font-medium text-accent-link transition-colors hover:bg-brand-500 hover:text-white"
-              >
-                Start a new chat
-              </button>
+              <button type="button" onClick={reset} className={btn({ tone: "soft" })}>Start a new chat</button>
             </div>
           )}
-        </div>
+        </section>
       )}
     </>
   );

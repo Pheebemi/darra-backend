@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, MapPin } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
 
 interface Suggestion {
   display_name: string;
@@ -94,9 +93,9 @@ export function LocationAutocomplete({
   };
 
   return (
-    <div className={cn("space-y-1.5", className)}>
-      <Label htmlFor="location" className="text-sm font-medium text-strong">
-        Address / Location
+    <div className={className}>
+      <Label htmlFor="location" className="mb-2">
+        Address
       </Label>
       <div className="relative">
         <Input
@@ -106,15 +105,15 @@ export function LocationAutocomplete({
           onFocus={() => value.trim().length >= 3 && setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
           placeholder="e.g. Jalingo, Taraba State, Nigeria"
-          className="h-11 pr-9"
+          className="pr-11"
           autoComplete="off"
         />
         {loading && (
-          <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-faint" />
+          <Loader2 className="absolute right-4 top-1/2 size-5 -translate-y-1/2 animate-spin text-body" />
         )}
 
         {open && (suggestions.length > 0 || (searched && !loading)) && (
-          <div className="absolute z-10 mt-1.5 w-full overflow-hidden rounded-xl border border-line bg-surface shadow-md">
+          <div className="absolute z-10 mt-2 w-full overflow-hidden rounded-2xl bg-surface p-1.5 shadow-[0_18px_40px_rgb(6_14_83/0.22)]">
             {suggestions.length > 0 ? (
               suggestions.map((s, i) => (
                 <button
@@ -126,21 +125,21 @@ export function LocationAutocomplete({
                     e.preventDefault();
                     handleSelect(s);
                   }}
-                  className="flex w-full items-start gap-2 px-3 py-2.5 text-left text-sm text-body transition-colors hover:bg-brand-soft"
+                  className="flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-ink transition-colors hover:bg-brand-soft"
                 >
-                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-link" />
+                  <MapPin className="mt-1 size-4 shrink-0 text-accent-link" />
                   <span>{s.display_name}</span>
                 </button>
               ))
             ) : (
-              <p className="px-3 py-2.5 text-sm text-faint">No matches — try a different search</p>
+              <p className="px-3 py-2.5 text-body">No match. Try the area or town</p>
             )}
           </div>
         )}
       </div>
 
       {hasPin && (
-        <div className="mt-2 overflow-hidden rounded-2xl border border-line">
+        <div className="mt-3 overflow-hidden rounded-2xl">
           <iframe
             title="Location preview"
             src={`https://www.openstreetmap.org/export/embed.html?bbox=${longitude! - 0.01},${latitude! - 0.01},${longitude! + 0.01},${latitude! + 0.01}&layer=mapnik&marker=${latitude},${longitude}`}

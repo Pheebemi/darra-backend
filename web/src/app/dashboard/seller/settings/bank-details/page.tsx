@@ -1,44 +1,15 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Check, Plus, Search, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { DashboardPage, Loading, Rows, Status } from "@/components/dashboard/dashboard-layout";
+import { Busy, Panel, btn } from "@/components/kit";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  ArrowLeft,
-  Building2,
-  CreditCard,
-  User,
-  CheckCircle2,
-  Trash2,
-  Plus,
-  Loader2,
-  AlertCircle,
-  RefreshCw,
-  Search,
-  ChevronDown,
-} from "lucide-react";
-import { toast } from "sonner";
+import { errorMessage } from "@/lib/api/errors";
+import { useAuth } from "@/lib/auth/auth-context";
+import { cn } from "@/lib/utils";
 
 interface Bank {
   name: string;
@@ -56,489 +27,169 @@ interface SavedBankAccount {
 }
 
 export default function BankDetailsPage() {
-  const { user, isAuthenticated, initialized } = useAuth();
-  const router = useRouter();
-  const [savedAccounts, setSavedAccounts] = useState<SavedBankAccount[]>([]);
-  const [isLoadingAccounts, setIsLoadingAccounts] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
-  // Add new account states
+  const { isAuthenticated } = useAuth();
+  const [accounts, setAccounts] = useState<SavedBankAccount[]>([]);
+  const [loading, setLoading] = useState(true);
   const [banks, setBanks] = useState<Bank[]>([]);
-  const [selectedBank, setSelectedBank] = useState<string>("");
-  const [selectedBankName, setSelectedBankName] = useState<string>("");
-  const [accountNumber, setAccountNumber] = useState<string>("");
-  const [accountName, setAccountName] = useState<string>("");
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [isValidating, setIsValidating] = useState(false);
-  const [loadingBanks, setLoadingBanks] = useState(false);
-  
-  // Enhanced bank selection states
-  const [searchQuery, setSearchQuery] = useState("");
-  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [bank, setBank] = useState<Bank | null>(null);
+  const [query, setQuery] = useState("");
+  const [number, setNumber] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState<SavedBankAccount | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadAccounts = useCallback(async () => {
+    try {
+      const res = await fetch("/api/bank-details");
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : [];
+      setAccounts(list);
+      if (list.length === 0) setAdding(true);
+    } catch {
+      toast.error("Couldn't load your bank accounts");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (initialized && !isAuthenticated) {
-      router.push("/login");
-    }
-  }, [isAuthenticated, initialized, router]);
+    if (!isAuthenticated) return;
+    loadAccounts();
+    fetch("/api/banks")
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        const list = Array.isArray(data) ? data : data?.data;
+        if (!res.ok || !Array.isArray(list)) throw new Error(data?.message || data?.error || "Couldn't load the list of banks");
+        setBanks(list);
+      })
+      .catch((err) => toast.error(errorMessage(err, "Couldn't load the list of banks")));
+  }, [isAuthenticated, loadAccounts]);
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      fetchSavedAccounts();
-      fetchBanks();
-    }
-  }, [isAuthenticated]);
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return banks.filter((b) => b.name.toLowerCase().includes(q));
+  }, [banks, query]);
 
-  const fetchSavedAccounts = async () => {
+  const reset = () => { setBank(null); setQuery(""); setNumber(""); };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bank || number.length !== 10) { toast.error("Pick a bank and type the 10-digit account number"); return; }
+    setSaving(true);
     try {
-      setIsLoadingAccounts(true);
-      const response = await fetch("/api/bank-details");
-      if (!response.ok) {
-        throw new Error("Failed to fetch bank accounts");
-      }
-      const data = await response.json();
-      setSavedAccounts(Array.isArray(data) ? data : []);
-
-      if (data.length === 0) {
-        setShowAddForm(true);
-      }
-    } catch (error: any) {
-      console.error("Error fetching bank accounts:", error);
-      toast.error("Failed to load bank accounts");
-    } finally {
-      setIsLoadingAccounts(false);
-      setRefreshing(false);
-    }
-  };
-
-  const fetchBanks = async () => {
-    try {
-      setLoadingBanks(true);
-      const response = await fetch("/api/banks");
-      
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        const errorMessage = errorData.message || errorData.error || `Failed to fetch banks (${response.status})`;
-        console.error("Error fetching banks:", {
-          status: response.status,
-          statusText: response.statusText,
-          errorData,
-        });
-        throw new Error(errorMessage);
-      }
-      
-      const data = await response.json();
-      
-      if (Array.isArray(data)) {
-        setBanks(data);
-      } else if (data && Array.isArray(data.data)) {
-        setBanks(data.data);
-      } else {
-        console.error("Unexpected banks data format:", data);
-        setBanks([]);
-        toast.error("Invalid banks data format received");
-      }
-    } catch (error: any) {
-      console.error("Error fetching banks:", error);
-      const errorMessage = error.message || "Failed to fetch banks.";
-      toast.error(errorMessage);
-    } finally {
-      setLoadingBanks(false);
-    }
-  };
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchSavedAccounts();
-  };
-
-  const validateAndSaveAccount = async () => {
-    if (!selectedBank || !accountNumber || !selectedBankName) {
-      toast.error("Please select a bank and enter account number");
-      return;
-    }
-
-    setIsValidating(true);
-    try {
-      const response = await fetch("/api/bank-details", {
+      const res = await fetch("/api/bank-details", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          bank_code: selectedBank,
-          bank_name: selectedBankName,
-          account_number: accountNumber,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bank_code: bank.code, bank_name: bank.name, account_number: number }),
       });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || errorData.error || "Account validation failed");
-      }
-
-      const data = await response.json();
-      if (data.status) {
-        setAccountName(data.account_name);
-        toast.success("Account validated and saved!");
-        resetForm();
-        setShowAddForm(false);
-        fetchSavedAccounts();
-      } else {
-        toast.error(data.message || "Account validation failed");
-      }
-    } catch (error: any) {
-      console.error("Error validating account:", error);
-      toast.error(error.message || "Network error. Please try again.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.status) throw new Error(data.message || data.error || "We couldn't confirm that account");
+      toast.success(`${data.account_name || "Account"} added`);
+      reset();
+      setAdding(false);
+      await loadAccounts();
+    } catch (err) {
+      toast.error(errorMessage(err, "Network error. Please try again."));
     } finally {
-      setIsValidating(false);
+      setSaving(false);
     }
   };
 
-  const resetForm = () => {
-    setSelectedBank("");
-    setSelectedBankName("");
-    setAccountNumber("");
-    setAccountName("");
-    setSearchQuery("");
-  };
-
-  const selectBank = (bankCode: string, bankName: string) => {
-    setSelectedBank(bankCode);
-    setSelectedBankName(bankName);
-    setAccountName("");
-    setIsDropdownOpen(false);
-    setSearchQuery("");
-  };
-
-  const deleteAccount = async (accountId: string) => {
-    if (!confirm("Are you sure you want to delete this bank account?")) {
-      return;
-    }
-
+  const remove = async () => {
+    if (!removing) return;
+    setDeleting(true);
     try {
-      const response = await fetch(`/api/bank-details/${accountId}`, {
-        method: "DELETE",
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to delete bank account");
-      }
-
-      toast.success("Bank account deleted successfully");
-      fetchSavedAccounts();
-    } catch (error: any) {
-      console.error("Error deleting account:", error);
-      toast.error("Failed to delete bank account");
+      const res = await fetch(`/api/bank-details/${removing.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
+      toast.success("Bank account removed");
+      setRemoving(null);
+      await loadAccounts();
+    } catch {
+      toast.error("Couldn't remove that account");
+    } finally {
+      setDeleting(false);
     }
   };
-
-  // Filter banks based on search query
-  const filteredBanks = banks.filter(bank =>
-    bank.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const selectedBankObj = banks.find(bank => bank.code === selectedBank);
-
-  if (!initialized || !isAuthenticated) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <p className="text-foreground/70">Loading...</p>
-      </div>
-    );
-  }
-
-  if (isLoadingAccounts) {
-    return (
-      <DashboardLayout>
-        <div className="mx-auto max-w-4xl px-6 py-8">
-          <Skeleton className="mb-6 h-10 w-48" />
-          <Skeleton className="mb-6 h-64 w-full" />
-        </div>
-      </DashboardLayout>
-    );
-  }
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-4xl px-6 py-8">
-        {/* Header */}
-        <div className="mb-8 flex items-start justify-between">
-          <div>
-            <Link
-              href="/dashboard/seller/settings"
-              className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-body transition-colors hover:text-accent-link"
-            >
-              <ArrowLeft className="h-4 w-4" /> Settings
-            </Link>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Payouts</p>
-            <h1 className="text-2xl font-semibold text-ink sm:text-3xl">Bank Accounts</h1>
-            <p className="mt-1 text-sm text-body">
-              {savedAccounts.length > 0
-                ? `You have ${savedAccounts.length} bank account${savedAccounts.length > 1 ? "s" : ""}`
-                : "No bank accounts added yet"}
-            </p>
-          </div>
-          <Button variant="outline" size="sm" onClick={onRefresh} disabled={refreshing}>
-            <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-        </div>
-
-        {/* Empty State */}
-        {savedAccounts.length === 0 && !showAddForm && (
-          <Card>
-            <CardContent className="flex flex-col items-center justify-center py-12">
-              <img src="/illustrations/payments.svg" alt="" className="mb-6 h-36 w-auto" />
-              <h3 className="mb-2 text-xl font-semibold">No Bank Accounts</h3>
-              <p className="mb-6 text-center text-sm text-muted-foreground">
-                Add your bank account details to receive payments and withdrawals
-              </p>
-              <Button onClick={() => setShowAddForm(true)}>
-                <Plus className="mr-2 h-4 w-4" />
-                Add Bank Account
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Existing Bank Accounts */}
-        {savedAccounts.length > 0 && (
-          <div className="mb-6">
-            <h2 className="mb-4 text-lg font-semibold text-ink">Your Bank Accounts</h2>
-            <div className="space-y-4">
-              {savedAccounts.map((account) => (
-                <div key={account.id} className="rounded-3xl border border-line bg-surface p-6">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex items-start gap-4">
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-softer">
-                        <Building2 className="h-6 w-6 text-accent-link" />
-                      </div>
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-lg font-semibold text-ink">
-                            {account.account_name}
-                          </p>
-                          {account.is_primary && (
-                            <span className="rounded-full bg-brand-softer px-2.5 py-0.5 text-[10px] font-semibold text-brand-700">
-                              PRIMARY
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 text-sm text-body">{account.bank_name}</p>
-                        <p className="mt-0.5 flex items-center gap-1.5 font-mono text-sm text-subtle">
-                          <CreditCard className="h-3.5 w-3.5" />
-                          {account.account_number}
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => deleteAccount(account.id)}
-                    >
-                      <Trash2 className="mr-1.5 h-4 w-4" />
-                      Delete
-                    </Button>
+    <DashboardPage
+      role="seller" title="Bank details" lead="Where your withdrawals are paid." narrow
+      back={{ href: "/dashboard/seller/settings", label: "Settings" }}
+      actions={!loading && !adding && <button type="button" onClick={() => setAdding(true)} className={btn()}><Plus /> Add an account</button>}
+    >
+      {loading ? <Loading rows={2} /> : (
+        <>
+          {accounts.length > 0 && (
+            <Rows className="mb-10">
+              {accounts.map((a) => (
+                <li key={a.id} className="flex items-center justify-between gap-5 py-6">
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-3 text-2xl font-extrabold leading-tight tracking-[-0.03em] text-ink [overflow-wrap:anywhere]">{a.account_name} {a.is_primary && <Status tone="plain">Main account</Status>}</p>
+                    <p className="mt-1 text-lg text-body">{a.bank_name}, <span className="tabular-nums">{a.account_number}</span></p>
                   </div>
-                </div>
+                  <button type="button" onClick={() => setRemoving(a)} aria-label={`Remove ${a.bank_name} ${a.account_number}`} className={btn({ tone: "danger", size: "icon" })}><Trash2 /></button>
+                </li>
               ))}
-            </div>
-          </div>
-        )}
+            </Rows>
+          )}
 
-        {/* Add New Account Form */}
-        {showAddForm && (
-          <Card>
-            <CardContent className="p-6">
-              <h2 className="mb-6 text-xl font-semibold">Add New Bank Account</h2>
-
-              <div className="space-y-4">
-                {/* Enhanced Bank Selection */}
-                <div className="space-y-2">
-                  <Label htmlFor="bank">Select Bank</Label>
-                  {loadingBanks ? (
-                    <div className="space-y-2">
-                      <Skeleton className="h-10 w-full" />
-                      <Skeleton className="h-8 w-3/4" />
+          {adding && (
+            <Panel>
+              <form onSubmit={save} className="space-y-6">
+                <h2 className="text-2xl font-extrabold tracking-[-0.03em] text-ink">Add an account</h2>
+                <div>
+                  <Label htmlFor="bank" className="mb-2">Bank</Label>
+                  {bank ? (
+                    <div className="flex items-center justify-between gap-4 rounded-2xl border-2 border-brand-500 bg-brand-soft py-2 pl-4 pr-2">
+                      <span className="flex min-w-0 items-center gap-3 font-bold text-ink"><Check className="size-5 shrink-0 text-accent-link" /> {bank.name}</span>
+                      <button type="button" onClick={() => setBank(null)} className={btn({ tone: "quiet", size: "sm" })}>Change</button>
                     </div>
                   ) : (
-                    <div className="relative">
-                      <Select
-                        value={selectedBank}
-                        open={isDropdownOpen}
-                        onOpenChange={setIsDropdownOpen}
-                        onValueChange={(value) => {
-                          const bank = banks.find((b) => b.code === value);
-                          if (bank) selectBank(bank.code, bank.name);
-                        }}
-                      >
-                        <SelectTrigger 
-                          id="bank"
-                          className="h-12 w-full"
-                        >
-                          <SelectValue>
-                            {selectedBankObj ? (
-                              <div className="flex items-center gap-2">
-                                <Building2 className="h-4 w-4 text-muted-foreground" />
-                                <span>{selectedBankObj.name}</span>
-                              </div>
-                            ) : (
-                              "Select Bank"
-                            )}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent 
-                          className="w-full p-2"
-                          position="popper"
-                          sideOffset={4}
-                        >
-                          {/* Search Input */}
-                          <div className="relative mb-2 p-2">
-                            <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 transform text-muted-foreground" />
-                            <Input
-                              placeholder="Search banks..."
-                              value={searchQuery}
-                              onChange={(e) => setSearchQuery(e.target.value)}
-                              className="pl-10 pr-4"
-                              onClick={(e) => e.stopPropagation()}
-                            />
-                          </div>
-
-                          {/* Banks List */}
-                          <div className="max-h-60 overflow-y-auto">
-                            {filteredBanks.length === 0 ? (
-                              <div className="flex flex-col items-center justify-center py-8 text-center">
-                                <AlertCircle className="mb-2 h-8 w-8 text-muted-foreground" />
-                                <p className="text-sm text-muted-foreground">No banks found</p>
-                                <p className="text-xs text-muted-foreground">
-                                  Try a different search term
-                                </p>
-                              </div>
-                            ) : (
-                              filteredBanks.map((bank, idx) => (
-                                <SelectItem
-                                  key={`${bank.code}-${idx}`}
-                                  value={bank.code}
-                                  className="cursor-pointer py-3"
-                                >
-                                  <div className="flex items-center gap-3">
-                                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-softer">
-                                      <Building2 className="h-4 w-4 text-accent-link" />
-                                    </div>
-                                    <span className="font-medium">{bank.name}</span>
-                                  </div>
-                                </SelectItem>
-                              ))
-                            )}
-                          </div>
-
-                          {/* Banks Count */}
-                          <div className="border-t p-2">
-                            <p className="text-xs text-muted-foreground text-center">
-                              {filteredBanks.length} of {banks.length} banks
-                            </p>
-                          </div>
-                        </SelectContent>
-                      </Select>
-                    </div>
+                    <>
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-body" />
+                        <Input id="bank" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={banks.length ? "Type your bank's name" : "Loading banks…"} autoComplete="off" className="pl-12" />
+                      </div>
+                      <ul className="mt-2 max-h-64 overflow-y-auto rounded-2xl bg-brand-soft p-1.5">
+                        {matches.map((b, i) => (
+                          <li key={`${b.code}-${i}`}>
+                            <button type="button" onClick={() => { setBank(b); setQuery(""); }} className="flex min-h-11 w-full items-center rounded-xl px-3.5 text-left font-bold text-ink hover:bg-brand-500 hover:text-white">{b.name}</button>
+                          </li>
+                        ))}
+                        {banks.length > 0 && matches.length === 0 && <li className="p-3.5 text-body">No bank by that name.</li>}
+                      </ul>
+                    </>
                   )}
                 </div>
-
-                {/* Account Number */}
-                <div className="space-y-2">
-                  <Label htmlFor="accountNumber">Account Number</Label>
-                  <Input
-                    id="accountNumber"
-                    type="text"
-                    placeholder="Enter account number"
-                    value={accountNumber}
-                    onChange={(e) => {
-                      const numericValue = e.target.value.replace(/[^0-9]/g, "");
-                      setAccountNumber(numericValue);
-                      setAccountName("");
-                    }}
-                    maxLength={10}
-                    className="h-12"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Enter 10-digit account number
-                  </p>
+                <div>
+                  <Label htmlFor="accountNumber" className="mb-2">Account number</Label>
+                  <Input id="accountNumber" inputMode="numeric" autoComplete="off" maxLength={10} placeholder="10 digits" value={number} onChange={(e) => setNumber(e.target.value.replace(/\D/g, ""))} className="text-xl font-bold tabular-nums tracking-wider" aria-describedby="number-note" />
+                  <p id="number-note" className="mt-2 text-body">{number && number.length < 10 ? `${10 - number.length} more to go.` : "We check the name on the account before saving it."}</p>
                 </div>
-
-                {/* Account Name Preview */}
-                {accountName && (
-                  <div className="rounded-2xl border border-brand-200 bg-brand-soft p-4">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4 text-ok" />
-                      <p className="font-medium text-foreground">Account Verified</p>
-                    </div>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Account Name: <span className="font-semibold text-foreground">{accountName}</span>
-                    </p>
-                  </div>
-                )}
-
-                {/* Action Buttons */}
-                <div className="flex gap-3 pt-2">
-                  <Button
-                    onClick={validateAndSaveAccount}
-                    disabled={isValidating || !selectedBank || accountNumber.length !== 10}
-                    className="flex-1"
-                    size="lg"
-                  >
-                    {isValidating ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Validating...
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="mr-2 h-4 w-4" />
-                        Save Account
-                      </>
-                    )}
-                  </Button>
-                  
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      resetForm();
-                      setShowAddForm(false);
-                    }}
-                    className="flex-1"
-                    size="lg"
-                  >
-                    Cancel
-                  </Button>
+                <div className="flex flex-wrap gap-3">
+                  <button type="submit" disabled={saving || !bank || number.length !== 10} className={btn()}><Busy on={saving} label="Checking the account">Save account</Busy></button>
+                  {accounts.length > 0 && <button type="button" onClick={() => { reset(); setAdding(false); }} className={btn({ tone: "quiet" })}>Cancel</button>}
                 </div>
+              </form>
+            </Panel>
+          )}
+        </>
+      )}
 
-                {/* Validation Help */}
-                {accountNumber.length > 0 && accountNumber.length !== 10 && (
-                  <div className="rounded-2xl border border-warn/30 bg-warn-soft p-3">
-                    <p className="text-sm text-warn">
-                      Please enter a complete 10-digit account number
-                    </p>
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Add Another Account Button */}
-        {savedAccounts.length > 0 && !showAddForm && (
-          <Button 
-            onClick={() => setShowAddForm(true)} 
-            className="w-full" 
-            size="lg"
-            variant="outline"
-          >
-            <Plus className="mr-2 h-4 w-4" />
-            Add New Bank Account
-          </Button>
-        )}
-      </div>
-    </DashboardLayout>
+      <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove this account?</DialogTitle>
+            <DialogDescription>{removing?.account_name}, {removing?.bank_name} {removing?.account_number}. You can add it again later.</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={remove} disabled={deleting} className={btn({ tone: "danger" })}><Busy on={deleting} label="Removing">Remove it</Busy></button>
+            <button type="button" onClick={() => setRemoving(null)} className={cn(btn({ tone: "quiet" }))}>Keep it</button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </DashboardPage>
   );
 }

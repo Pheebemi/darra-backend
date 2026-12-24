@@ -16,7 +16,7 @@
 /* ── Hero ──────────────────────────────────────────────────────────────── */
 .hero { margin-top: -6rem; min-height: 100svh; display: flex; flex-direction: column; justify-content: space-between; padding-block: 104px 40px; }
 .hero h1 {
-  font-size: clamp(3.5rem, min(12.6vw, 22svh), 14rem);
+  font-size: clamp(3.5rem, min(11.6vw, 22svh), 14rem);
   font-weight: 800; line-height: .88; letter-spacing: -.055em; margin-left: -.045em;
 }
 .hero h1 span { display: block; }

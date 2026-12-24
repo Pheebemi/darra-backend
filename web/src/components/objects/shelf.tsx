@@ -3,7 +3,7 @@ import { StarRating } from "@/components/star-rating";
 import { cn } from "@/lib/utils";
 import { Flat } from "./flat";
 import s from "./objects.module.css";
-import type { Item } from "./types";
+import type { Art, Item, Kind } from "./types";
 
 function Caption({ item }: { item: Item }) {
   return (
@@ -20,6 +20,17 @@ function Caption({ item }: { item: Item }) {
     </>
   );
 }
+
+/** One object standing on a shelf, with anything at all underneath it. */
+export function Stand({ art, shape, children }: { art: Art; shape: Kind; children: React.ReactNode }) {
+  return (
+    <li className={cn(s.stand, "flex flex-col")}>
+      <div className={s.slot}><Flat art={art} shape={shape} /></div>
+      {children}
+    </li>
+  );
+}
+export const shelves = s.shelves;
 
 /** Products standing on shelves, wrapping onto as many as they need. */
 export function Shelves({ items, className }: { items: Item[]; className?: string }) {

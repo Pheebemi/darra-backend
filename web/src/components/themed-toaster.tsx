@@ -13,6 +13,7 @@ export function ThemedToaster() {
   return (
     <Toaster
       richColors
+      style={{ fontFamily: "inherit" }}
       position="top-right"
       // Clear of the floating nav.
       offset={{ top: 92, right: 20 }}

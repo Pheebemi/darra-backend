@@ -1,12 +1,13 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { CheckCircle2, Circle, Download, RefreshCw, Search } from "lucide-react";
+import Link from "next/link";
+import { Download, QrCode, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
+import { DashboardPage, Filters, Loading, Rows, Status } from "@/components/dashboard/dashboard-layout";
+import { Empty, btn } from "@/components/kit";
+import { Input } from "@/components/ui/input";
+import { useAuth } from "@/lib/auth/auth-context";
+import { cn } from "@/lib/utils";
 
 interface Attendee {
   ticket_id: string;
@@ -52,8 +53,7 @@ const csvCell = (v: string) => {
 };
 
 export default function SellerAttendancePage() {
-  const { user, isAuthenticated, initialized } = useAuth();
-  const router = useRouter();
+  const { isAuthenticated } = useAuth();
   const [data, setData] = useState<Payload | null>(null);
   const [eventId, setEventId] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -61,10 +61,6 @@ export default function SellerAttendancePage() {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
-
-  useEffect(() => {
-    if (initialized && !isAuthenticated) router.push("/login");
-  }, [isAuthenticated, initialized, router]);
 
   const load = useCallback(
     async (quiet = false) => {
@@ -129,180 +125,89 @@ export default function SellerAttendancePage() {
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
 
-  if (!initialized || !isAuthenticated) {
-    return (
-      <DashboardLayout>
-        <div className="flex h-full items-center justify-center">
-          <div className="h-5 w-5 animate-spin rounded-full border-2 border-brand-500 border-t-transparent" />
-        </div>
-      </DashboardLayout>
-    );
-  }
-  if ((user?.user_type || "buyer").toLowerCase() !== "seller") {
-    router.push("/dashboard/buyer");
-    return null;
-  }
-
   const s = data?.summary;
   const pct = s && s.total ? Math.round((s.attended / s.total) * 100) : 0;
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-4xl space-y-6 p-6 sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Events</p>
-            <h1 className="text-2xl font-semibold text-ink sm:text-3xl">Attendance</h1>
-            {data?.event && <p className="mt-1 text-sm text-body">{data.event.title}</p>}
-          </div>
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => load(true)} disabled={refreshing || loading}>
-              <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} /> Refresh
-            </Button>
-            <Button size="sm" onClick={downloadCsv} disabled={!data?.attendees.length}>
-              <Download className="mr-1.5 h-3.5 w-3.5" /> Download CSV
-            </Button>
-          </div>
+    <DashboardPage
+      role="seller" title="Attendance" lead={data?.event?.title}
+      actions={
+        <>
+          <Link href="/dashboard/seller/verify-tickets" className={btn()}><QrCode /> Scan tickets</Link>
+          <button type="button" onClick={downloadCsv} disabled={!data?.attendees.length} className={btn({ tone: "soft" })}><Download /> Download list</button>
+          <button type="button" onClick={() => load(true)} disabled={refreshing || loading} aria-label="Refresh" className={btn({ tone: "soft", size: "icon" })}><RefreshCw className={cn(refreshing && "animate-spin")} /></button>
+        </>
+      }
+    >
+      {data && data.events.length > 1 && (
+        <div className="mb-8 max-w-lg">
+          <label htmlFor="event" className="mb-2 block font-bold text-ink">Event</label>
+          <select
+            id="event" value={data.event ? String(data.event.id) : ""}
+            onChange={(e) => { setLoading(true); setFilter("all"); setEventId(e.target.value); }}
+            className="h-13 w-full rounded-2xl border-2 border-line-strong bg-surface px-4 text-base text-ink outline-none focus:border-brand-500"
+          >
+            {data.events.map((e) => <option key={e.id} value={e.id}>{e.title} ({e.tickets})</option>)}
+          </select>
         </div>
+      )}
 
-        {data && data.events.length > 1 && (
-          <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-body">Event</span>
-            <select
-              value={data.event ? String(data.event.id) : ""}
-              onChange={(e) => {
-                setLoading(true);
-                setFilter("all");
-                setEventId(e.target.value);
-              }}
-              className="w-full rounded-xl border border-line-strong bg-surface px-4 py-2.5 text-sm text-ink outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 sm:w-auto"
-            >
-              {data.events.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.title} ({e.tickets})
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
-        {loading ? (
-          <div className="space-y-3">
-            <Skeleton className="h-28 w-full rounded-3xl" />
-            {[1, 2, 3, 4].map((i) => (
-              <Skeleton key={i} className="h-16 w-full rounded-3xl" />
-            ))}
-          </div>
-        ) : !data?.event || !s ? (
-          <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-brand-200 bg-surface py-16 text-center">
-            <img src="/illustrations/no-data.svg" alt="" className="mb-6 h-28 w-auto" />
-            <p className="font-medium text-ink">No tickets yet</p>
-            <p className="mt-1 max-w-xs text-xs text-body">When people buy tickets to one of your events, they show up here so you can check them in.</p>
-          </div>
-        ) : (
-          <>
-            {/* Totals */}
-            <div className="rounded-3xl border border-line bg-surface p-5">
-              <div className="grid grid-cols-3 gap-4 text-center">
-                <div>
-                  <p className="text-3xl font-semibold text-ink tabular-nums">{s.total}</p>
-                  <p className="text-xs text-body">Tickets</p>
-                </div>
-                <div>
-                  <p className="text-3xl font-semibold text-ok tabular-nums">{s.attended}</p>
-                  <p className="text-xs text-body">Attended</p>
-                </div>
-                <div>
-                  <p className="text-3xl font-semibold text-strong tabular-nums">{s.not_yet}</p>
-                  <p className="text-xs text-body">Not yet</p>
-                </div>
-              </div>
-              <div className="mt-4 h-2 overflow-hidden rounded-full bg-inset" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Share of tickets scanned in">
-                <div className="h-full rounded-full bg-ok transition-all" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-body">
-                <span>
-                  {pct}% checked in · {s.offline} offline · {s.online} online
-                </span>
-                {updatedAt && <span className="text-subtle">Updated {fmtClock(updatedAt)} · refreshes every 30s</span>}
-              </div>
-              {s.by_tier.length > 1 && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {s.by_tier.map((t) => (
-                    <span key={t.name} className="rounded-full bg-inset px-3 py-1 text-xs text-body">
-                      {t.name}: {t.attended}/{t.total}
-                    </span>
-                  ))}
-                </div>
-              )}
+      {loading ? <Loading rows={5} /> : !data?.event || !s ? (
+        <Empty title="No tickets yet.">When people buy tickets to one of your events, they show up here so you can check them in.</Empty>
+      ) : (
+        <>
+          <section className="rounded-[28px] bg-brand-950 p-6 text-white sm:p-10">
+            <p className="text-lg text-brand-200">Inside now</p>
+            <p className="mt-1 text-[clamp(3.5rem,11vw,9.5rem)] font-extrabold leading-[0.88] tracking-[-0.06em] tabular-nums">
+              {s.attended}<span className="text-brand-300"> of {s.total}</span>
+            </p>
+            <div className="mt-7 h-4 overflow-hidden rounded-full bg-white/20" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Share of tickets scanned in">
+              <div className="h-full rounded-full bg-white transition-[width] duration-500" style={{ width: `${pct}%` }} />
             </div>
-
-            {/* Search and filters */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex w-fit gap-1 rounded-full border border-line-strong bg-surface p-1">
-                {(
-                  [
-                    { key: "all", label: `All (${s.total})` },
-                    { key: "attended", label: `Attended (${s.attended})` },
-                    { key: "not_yet", label: `Not yet (${s.not_yet})` },
-                  ] as const
-                ).map(({ key, label }) => (
-                  <button
-                    key={key}
-                    onClick={() => setFilter(key)}
-                    aria-pressed={filter === key}
-                    className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${filter === key ? "bg-brand-500 text-white" : "text-body hover:text-accent-link"}`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="relative sm:w-64">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search name or email"
-                  aria-label="Search attendees"
-                  className="w-full rounded-full border border-line-strong bg-surface py-2 pl-9 pr-4 text-sm text-ink outline-none placeholder:text-faint focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
-                />
-              </div>
+            <div className="mt-4 flex flex-wrap justify-between gap-x-6 gap-y-1 text-brand-200">
+              <p>{pct}% in, {s.not_yet} still to come. {s.offline} bought offline, {s.online} online.</p>
+              {updatedAt && <p>Updated {fmtClock(updatedAt)}, and every 30 seconds</p>}
             </div>
-
-            {/* List */}
-            {rows.length === 0 ? (
-              <p className="rounded-3xl border border-dashed border-line-strong bg-surface py-10 text-center text-sm text-body">
-                {query ? `No one matches “${query}”.` : filter === "attended" ? "No one has been scanned in yet." : "Everyone has been scanned in."}
-              </p>
-            ) : (
-              <ul className="space-y-2">
-                {rows.map((a) => (
-                  <li key={a.ticket_id} className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
-                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${a.attended ? "bg-ok-soft text-ok" : "bg-inset text-faint"}`}>
-                      {a.attended ? <CheckCircle2 className="h-4 w-4" aria-label="Attended" /> : <Circle className="h-4 w-4" aria-label="Not yet" />}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium text-strong">{a.name || "(no name)"}</p>
-                      <p className="truncate text-xs text-body">{a.email}</p>
-                      <p className="truncate text-[11px] text-subtle sm:hidden">
-                        {a.tier} · {a.source === "online" ? "Online" : "Offline"}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className={`text-xs font-medium ${a.attended ? "text-ok" : "text-subtle"}`}>
-                        {a.attended ? (a.scanned_at ? `In · ${fmtTime(a.scanned_at)}` : "In") : "Not yet"}
-                      </p>
-                      <p className="hidden text-[11px] text-subtle sm:block">
-                        {a.tier} · {a.source === "online" ? "Online" : "Offline"}
-                      </p>
-                    </div>
-                  </li>
-                ))}
+            {s.by_tier.length > 1 && (
+              <ul className="mt-6 flex flex-wrap gap-2">
+                {s.by_tier.map((t) => <li key={t.name} className="rounded-full bg-white/12 px-4 py-2 font-bold">{t.name}: {t.attended} of {t.total}</li>)}
               </ul>
             )}
-          </>
-        )}
-      </div>
-    </DashboardLayout>
+          </section>
+
+          <div className="mb-6 mt-9 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <Filters label="Show" value={filter} onChange={setFilter} options={[
+              { id: "all", label: `Everyone (${s.total})` },
+              { id: "attended", label: `Inside (${s.attended})` },
+              { id: "not_yet", label: `Not yet (${s.not_yet})` },
+            ]} />
+            <div className="relative lg:w-80">
+              <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-body" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name or email" aria-label="Search attendees" className="rounded-full pl-12" />
+            </div>
+          </div>
+
+          {rows.length === 0 ? (
+            <p className="py-6 text-lg text-body">{query ? `No one matches “${query}”.` : filter === "attended" ? "No one has been scanned in yet." : "Everyone is in."}</p>
+          ) : (
+            <Rows>
+              {rows.map((a) => (
+                <li key={a.ticket_id} className="flex items-center justify-between gap-5 py-4">
+                  <div className="min-w-0">
+                    <p className="text-xl font-bold leading-tight tracking-tight text-ink [overflow-wrap:anywhere]">{a.name || "(no name)"}</p>
+                    <p className="mt-0.5 truncate text-body">{a.email}</p>
+                    <p className="truncate text-body">{a.tier}, bought {a.source}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <Status tone={a.attended ? "good" : "plain"}>{a.attended ? "Inside" : "Not yet"}</Status>
+                    {a.attended && a.scanned_at && <p className="mt-1.5 text-body">{fmtTime(a.scanned_at)}</p>}
+                  </div>
+                </li>
+              ))}
+            </Rows>
+          )}
+        </>
+      )}
+    </DashboardPage>
   );
 }

@@ -1,30 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { SafeImage } from "@/components/safe-image";
-import {
-  Package,
-  TrendingUp,
-  DollarSign,
-  Users,
-  Plus,
-  ShoppingCart,
-  Wallet,
-  ArrowUpRight,
-  ArrowDownRight,
-  BarChart3,
-  Clock,
-  ChevronRight,
-} from "lucide-react";
+import { ArrowRight, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { RatingSummary } from "@/components/star-rating";
+import { DashboardPage, Figure, Filters, Loading, Rows, Status } from "@/components/dashboard/dashboard-layout";
+import { Empty, H2, btn } from "@/components/kit";
+import { StarRating } from "@/components/star-rating";
+import { useAuth } from "@/lib/auth/auth-context";
+import { moment, naira, paymentState } from "@/lib/product";
+import { cn } from "@/lib/utils";
 
 interface AnalyticsData {
   total_revenue: number;
@@ -66,333 +50,161 @@ interface Product {
   cover_image?: string;
 }
 
-const fmt = (n: number | undefined | null) => {
-  if (!n || isNaN(n)) return "₦0";
-  return new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n);
-};
+const RANGES = [
+  { id: "7d", label: "7 days" },
+  { id: "30d", label: "30 days" },
+  { id: "90d", label: "90 days" },
+  { id: "1y", label: "1 year" },
+] as const;
+type Range = (typeof RANGES)[number]["id"];
 
-const fmtNum = (n: number | undefined | null) => {
-  if (!n || isNaN(n)) return "0";
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + "K";
-  return n.toString();
-};
+const whole = (n?: number | null) => (Number(n) || 0).toLocaleString("en-NG");
 
-const fmtDate = (s: string) =>
-  new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+function Growth({ value }: { value?: number }) {
+  if (value === undefined || value === null) return null;
+  if (value === 0) return <>Same as before</>;
+  return <span className={cn("font-bold", value > 0 ? "text-ok" : "text-err")}>{value > 0 ? "Up" : "Down"} {Math.abs(value)}%</span>;
+}
+
+const AllLink = ({ href }: { href: string }) => (
+  <Link href={href} className="inline-flex min-h-11 shrink-0 items-center gap-2 font-bold text-accent-link hover:underline">See all <ArrowRight className="size-5" /></Link>
+);
 
 export default function SellerDashboard() {
-  const { user, isAuthenticated, initialized } = useAuth();
-  const router = useRouter();
+  const { user, isAuthenticated } = useAuth();
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [earnings, setEarnings] = useState<EarningsData | null>(null);
-  const [recentOrders, setRecentOrders] = useState<SellerOrder[]>([]);
+  const [orders, setOrders] = useState<SellerOrder[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  const [timeRange, setTimeRange] = useState("7d");
+  const [range, setRange] = useState<Range>("7d");
 
   useEffect(() => {
-    if (initialized && !isAuthenticated) router.push("/login");
-  }, [isAuthenticated, initialized, router]);
-
-  useEffect(() => {
-    if (isAuthenticated) fetchData();
-  }, [isAuthenticated, timeRange]);
-
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const [analyticsRes, earningsRes, ordersRes, productsRes] = await Promise.allSettled([
-        fetch(`/api/seller/analytics?timeRange=${timeRange}`),
-        fetch("/api/seller/earnings"),
-        fetch("/api/seller/orders"),
-        fetch("/api/seller/events"),
+    if (!isAuthenticated) return;
+    let stale = false;
+    (async () => {
+      const get = async (url: string) => {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error();
+        return res.json();
+      };
+      const [a, e, o, p] = await Promise.allSettled([
+        get(`/api/seller/analytics?timeRange=${range}`),
+        get("/api/seller/earnings"),
+        get("/api/seller/orders"),
+        get("/api/seller/events"),
       ]);
-
-      if (analyticsRes.status === "fulfilled" && analyticsRes.value.ok)
-        setAnalytics(await analyticsRes.value.json());
-      if (earningsRes.status === "fulfilled" && earningsRes.value.ok)
-        setEarnings(await earningsRes.value.json());
-      if (ordersRes.status === "fulfilled" && ordersRes.value.ok) {
-        const d = await ordersRes.value.json();
-        setRecentOrders(Array.isArray(d) ? d.slice(0, 5) : []);
-      }
-      if (productsRes.status === "fulfilled" && productsRes.value.ok) {
-        const d = await productsRes.value.json();
-        setProducts(Array.isArray(d) ? d : []);
-      }
-    } catch {
-      toast.error("Failed to load dashboard data");
-    } finally {
+      if (stale) return;
+      if (a.status === "fulfilled") setAnalytics(a.value);
+      if (e.status === "fulfilled") setEarnings(e.value);
+      if (o.status === "fulfilled") setOrders(Array.isArray(o.value) ? o.value.slice(0, 5) : []);
+      if (p.status === "fulfilled") setProducts(Array.isArray(p.value) ? p.value : []);
+      if ([a, e, o, p].every((r) => r.status === "rejected")) toast.error("Couldn't load your dashboard");
       setLoading(false);
-    }
-  };
+    })();
+    return () => { stale = true; };
+  }, [isAuthenticated, range]);
 
-  if (!initialized || !isAuthenticated) {
-    return (
-      <DashboardLayout>
-        <div className="flex h-full items-center justify-center">
-          <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        </div>
-      </DashboardLayout>
-    );
-  }
-
-  const userType = (user?.user_type || "buyer").toLowerCase();
-  if (userType !== "seller") { router.push("/dashboard/buyer"); return null; }
-
-  const statCards = [
-    {
-      label: "Total Revenue",
-      value: fmt(analytics?.total_revenue),
-      growth: analytics?.revenue_growth,
-      icon: DollarSign,
-    },
-    {
-      label: "Orders",
-      value: fmtNum(analytics?.total_orders),
-      growth: analytics?.orders_growth,
-      icon: ShoppingCart,
-    },
-    {
-      label: "Customers",
-      value: fmtNum(analytics?.total_customers),
-      growth: analytics?.customers_growth,
-      icon: Users,
-    },
-    {
-      label: "Products",
-      value: fmtNum(analytics?.total_products),
-      growth: analytics?.products_growth,
-      icon: Package,
-    },
-  ];
+  const top = analytics?.top_products ?? [];
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-5xl space-y-8 p-6 sm:p-8">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Overview</p>
-            <h1 className="text-2xl font-semibold text-ink sm:text-3xl">
-              {user?.brand_name || user?.full_name || "Your Store"}
-            </h1>
-            {/* Lifetime store rating. It sits here rather than in the stat
-                grid below because it is reputation, not a metric for the
-                selected period — the range buttons don't apply to it. */}
-            {!loading && (
-              <RatingSummary
-                average={analytics?.avg_rating ?? null}
-                count={analytics?.review_count ?? 0}
-                className="mt-2"
-              />
-            )}
+    <DashboardPage
+      role="seller" title={user?.brand_name || user?.full_name || "Your store"}
+      lead={!!analytics?.review_count && analytics.avg_rating != null && (
+        <span className="inline-flex items-center gap-2"><StarRating value={analytics.avg_rating} /> {analytics.avg_rating.toFixed(1)} from {analytics.review_count} {analytics.review_count === 1 ? "review" : "reviews"}</span>
+      )}
+      actions={<Link href="/dashboard/seller/create-event" className={btn({ size: "lg" })}><Plus /> Add a product</Link>}
+    >
+      <section className="grid grid-cols-1 items-end gap-x-10 gap-y-8 rounded-[28px] bg-brand-950 p-6 text-white sm:p-10 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <div>
+          <p className="text-lg text-brand-200">You can withdraw</p>
+          <p className="mt-1 text-[clamp(3rem,7.4vw,7rem)] font-extrabold leading-[0.9] tracking-[-0.06em] tabular-nums [overflow-wrap:anywhere]">{loading ? "₦…" : naira(Math.floor(earnings?.available_balance ?? 0))}</p>
+          <div className="mt-7 flex flex-wrap gap-3">
+            <Link href="/dashboard/seller/earnings/request-payout" className={btn({ tone: "white" })}>Withdraw</Link>
+            <Link href="/dashboard/seller/earnings" className={btn({ tone: "line" })}>See earnings</Link>
           </div>
-          <Button asChild>
-            <Link href="/dashboard/seller/create-event">
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              Add Product
-            </Link>
-          </Button>
         </div>
-
-        {/* Time range */}
-        <div className="flex w-fit gap-1 rounded-full border border-line-strong bg-surface p-1">
-          {(["7d", "30d", "90d", "1y"] as const).map((r) => (
-            <button
-              key={r}
-              onClick={() => setTimeRange(r)}
-              className={`rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${
-                timeRange === r
-                  ? "bg-brand-500 text-white"
-                  : "text-body hover:text-accent-link"
-              }`}
-            >
-              {r === "7d" ? "7 days" : r === "30d" ? "30 days" : r === "90d" ? "90 days" : "1 year"}
-            </button>
-          ))}
-        </div>
-
-        {/* Stat cards */}
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {statCards.map(({ label, value, growth, icon: Icon }) => (
-            <Card key={label} className="shadow-none">
-              <CardHeader className="flex flex-row items-center justify-between px-5 pb-1 pt-5">
-                <span className="text-xs text-body">{label}</span>
-                <span className="rounded-lg bg-brand-softer p-2">
-                  <Icon className="h-3.5 w-3.5 text-accent-link" />
-                </span>
-              </CardHeader>
-              <CardContent className="px-5 pb-5">
-                {loading ? (
-                  <Skeleton className="h-7 w-24" />
-                ) : (
-                  <>
-                    <p className="text-2xl font-semibold text-ink">{value}</p>
-                    {growth !== undefined && (
-                      <p className={`mt-0.5 flex items-center gap-0.5 text-xs ${growth >= 0 ? "text-ok" : "text-err"}`}>
-                        {growth >= 0 ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-                        {growth > 0 ? "+" : ""}{growth}%
-                      </p>
-                    )}
-                  </>
-                )}
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-
-        {/* Earnings summary */}
-        {(earnings || loading) && (
-          <div className="rounded-3xl bg-brand-950 p-6 sm:p-8">
-            <div className="mb-6 flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-white">Earnings</h2>
-              <Link
-                href="/dashboard/seller/earnings"
-                className="inline-flex items-center gap-1 text-sm font-medium text-brand-200 transition-colors hover:text-white"
-              >
-                View details <ChevronRight className="h-3.5 w-3.5" />
-              </Link>
+        <dl className="space-y-3 text-lg">
+          {[
+            ["Sold in total", earnings?.total_sales],
+            ["Darra's 4% fee", earnings?.total_commission],
+            ["Already withdrawn", earnings?.total_payouts],
+          ].map(([label, value]) => (
+            <div key={label as string} className="flex justify-between gap-4 border-t-2 border-white/20 pt-3">
+              <dt className="text-brand-200">{label}</dt><dd className="font-bold tabular-nums">{naira(Math.floor(Number(value) || 0))}</dd>
             </div>
-            <div className="grid grid-cols-2 gap-5 md:grid-cols-4">
-              {[
-                { label: "Gross sales", value: fmt(earnings?.total_sales), color: "text-white" },
-                { label: "Platform fee", value: fmt(earnings?.total_commission), color: "text-brand-200" },
-                { label: "Available", value: fmt(earnings?.available_balance), color: "text-brand-300" },
-                { label: "Withdrawn", value: fmt(earnings?.total_payouts), color: "text-brand-200" },
-              ].map(({ label, value, color }) => (
-                <div key={label} className="rounded-2xl bg-white/5 p-4">
-                  <p className="text-xs text-brand-200/70">{label}</p>
-                  {loading ? (
-                    <Skeleton className="mt-1 h-5 w-20 bg-white/10" />
-                  ) : (
-                    <p className={`mt-1 text-lg font-semibold ${color}`}>{value}</p>
-                  )}
-                </div>
+          ))}
+        </dl>
+      </section>
+
+      <section className="mt-14">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-5">
+          <H2>How it&apos;s going</H2>
+          <Filters label="Period" value={range} onChange={setRange} options={RANGES} />
+        </div>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-9 lg:grid-cols-4">
+          <Figure loading={loading} label="Sales" value={naira(Math.floor(analytics?.total_revenue ?? 0))} note={<Growth value={analytics?.revenue_growth} />} />
+          <Figure loading={loading} label="Orders" value={whole(analytics?.total_orders)} note={<Growth value={analytics?.orders_growth} />} />
+          <Figure loading={loading} label="Customers" value={whole(analytics?.total_customers)} note={<Growth value={analytics?.customers_growth} />} />
+          <Figure loading={loading} label="Products" value={whole(analytics?.total_products)} note={<Growth value={analytics?.products_growth} />} />
+        </div>
+      </section>
+
+      <div className="mt-16 grid grid-cols-1 gap-x-12 gap-y-14 xl:grid-cols-2">
+        <section>
+          <div className="mb-5 flex items-end justify-between gap-4"><H2>Latest orders</H2>{orders.length > 0 && <AllLink href="/dashboard/seller/orders" />}</div>
+          {loading ? <Loading rows={3} /> : orders.length === 0 ? (
+            <Empty title="No orders yet." className="!py-10 sm:!px-8">Share your store link. New orders show up here.</Empty>
+          ) : (
+            <Rows>
+              {orders.map((order) => {
+                const state = paymentState(order.status);
+                return (
+                  <li key={order.id} className="flex items-center justify-between gap-5 py-4">
+                    <div className="min-w-0">
+                      <p className="line-clamp-2 text-lg font-bold leading-tight text-ink">{order.product.title}</p>
+                      <p className="mt-1 text-body">{moment(order.created_at)}</p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="mb-1 text-xl font-extrabold tabular-nums text-ink">{naira(order.total_price)}</p>
+                      <Status tone={state.tone}>{state.label}</Status>
+                    </div>
+                  </li>
+                );
+              })}
+            </Rows>
+          )}
+        </section>
+
+        <section>
+          <div className="mb-5 flex items-end justify-between gap-4"><H2>{top.length ? "Best sellers" : "Your products"}</H2>{(top.length > 0 || products.length > 0) && <AllLink href="/dashboard/seller/inventory" />}</div>
+          {loading ? <Loading rows={3} /> : top.length > 0 ? (
+            <Rows>
+              {top.map((p, i) => (
+                <li key={i} className="flex items-center gap-5 py-4">
+                  <span className="w-9 shrink-0 text-4xl font-extrabold tracking-[-0.05em] tabular-nums text-accent-link">{i + 1}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 text-lg font-bold leading-tight text-ink">{p.name}</p>
+                    <p className="mt-1 text-body">{whole(p.sales)} sold</p>
+                  </div>
+                  <p className="shrink-0 text-xl font-extrabold tabular-nums text-ink">{naira(p.revenue)}</p>
+                </li>
               ))}
-            </div>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Link
-                href="/dashboard/seller/earnings/request-payout"
-                className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-600"
-              >
-                <ArrowUpRight className="h-3.5 w-3.5" />Request Payout
-              </Link>
-              <Link
-                href="/dashboard/seller/earnings/payout-history"
-                className="inline-flex items-center gap-1.5 rounded-full border border-brand-300/40 px-6 py-2.5 text-sm font-medium text-brand-100 transition-colors hover:bg-white/10"
-              >
-                <BarChart3 className="h-3.5 w-3.5" />Payout history
-              </Link>
-            </div>
-          </div>
-        )}
-
-        {/* Recent orders + top products */}
-        <div className="grid gap-4 md:grid-cols-2">
-          {/* Recent orders */}
-          <Card className="shadow-none">
-            <CardHeader className="flex flex-row items-center justify-between px-5 pb-3 pt-5">
-              <CardTitle className="text-base font-semibold text-ink">Recent Orders</CardTitle>
-              <Button size="sm" variant="ghost" className="h-7 gap-0.5 text-xs" asChild>
-                <Link href="/dashboard/seller/orders">All <ChevronRight className="h-3 w-3" /></Link>
-              </Button>
-            </CardHeader>
-            <CardContent className="px-4 pb-4">
-              {loading ? (
-                <div className="space-y-2">
-                  {[1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
-                </div>
-              ) : recentOrders.length > 0 ? (
-                <div className="divide-y">
-                  {recentOrders.map((order) => (
-                    <div key={order.id} className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">{order.product.title}</p>
-                        <p className="text-xs text-muted-foreground">{fmtDate(order.created_at)}</p>
-                      </div>
-                      <div className="ml-3 text-right shrink-0">
-                        <p className="text-sm font-medium">{fmt(order.total_price)}</p>
-                        <Badge variant="secondary" className="text-[10px] px-1.5 h-4">
-                          {order.status}
-                        </Badge>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="py-6 text-center">
-                  <ShoppingCart className="mx-auto h-8 w-8 text-muted-foreground/40" />
-                  <p className="mt-2 text-xs text-muted-foreground">No orders yet</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Top products */}
-          <Card className="shadow-none">
-            <CardHeader className="flex flex-row items-center justify-between px-5 pb-3 pt-5">
-              <CardTitle className="text-base font-semibold text-ink">Top Products</CardTitle>
-              <Button size="sm" variant="ghost" className="h-7 gap-0.5 text-xs" asChild>
-                <Link href="/dashboard/seller/inventory">All <ChevronRight className="h-3 w-3" /></Link>
-              </Button>
-            </CardHeader>
-            <CardContent className="px-4 pb-4">
-              {loading ? (
-                <div className="space-y-2">
-                  {[1, 2, 3].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
-                </div>
-              ) : analytics?.top_products && analytics.top_products.length > 0 ? (
-                <div className="divide-y">
-                  {analytics.top_products.map((p, i) => (
-                    <div key={i} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-softer text-[10px] font-medium text-brand-700">
-                        {i + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{p.name}</p>
-                        <p className="text-xs text-muted-foreground">{fmtNum(p.sales)} sales · {fmt(p.revenue)}</p>
-                      </div>
-                      {p.growth !== undefined && (
-                        <span className={`text-xs font-medium ${p.growth >= 0 ? "text-ok" : "text-err"}`}>
-                          {p.growth > 0 ? "+" : ""}{p.growth}%
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ) : products.length > 0 ? (
-                <div className="divide-y">
-                  {products.slice(0, 5).map((p) => (
-                    <div key={p.id} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
-                      <div className="h-8 w-8 shrink-0 overflow-hidden rounded-md bg-muted">
-                        {p.cover_image && (
-                          <SafeImage src={p.cover_image} alt={p.title} width={32} height={32} className="h-full w-full object-cover" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{p.title}</p>
-                        <p className="text-xs text-muted-foreground">{fmt(p.price)}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="py-6 text-center">
-                  <Package className="mx-auto h-8 w-8 text-muted-foreground/40" />
-                  <p className="mt-2 text-xs text-muted-foreground">No products yet</p>
-                  <Button size="sm" variant="outline" className="mt-3 h-7 text-xs" asChild>
-                    <Link href="/dashboard/seller/create-event">
-                      <Plus className="mr-1 h-3 w-3" />Add product
-                    </Link>
-                  </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+            </Rows>
+          ) : products.length > 0 ? (
+            <Rows>
+              {products.slice(0, 5).map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-5 py-4">
+                  <p className="line-clamp-2 min-w-0 text-lg font-bold leading-tight text-ink">{p.title}</p>
+                  <p className="shrink-0 text-xl font-extrabold tabular-nums text-ink">{naira(p.price)}</p>
+                </li>
+              ))}
+            </Rows>
+          ) : (
+            <Empty title="Nothing on sale." className="!py-10 sm:!px-8" action={<Link href="/dashboard/seller/create-event" className={btn()}><Plus /> Add a product</Link>}>Put up your first file or event.</Empty>
+          )}
+        </section>
       </div>
-    </DashboardLayout>
+    </DashboardPage>
   );
 }

@@ -96,3 +96,19 @@ export function toItem(p: ApiProduct): Item {
     reviews: p.review_count ?? 0,
   };
 }
+
+const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Lagos" });
+const MOMENT = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Africa/Lagos" });
+/** "18 Dec 2026" */
+export const day = (s: string) => DAY.format(new Date(s));
+/** "18 Dec, 9:04 am", always in Nigerian time. */
+export const moment = (s: string) => MOMENT.format(new Date(s));
+
+/** What to call a payment's state, and how to colour it. */
+export function paymentState(status?: string | null): { label: string; tone: "good" | "wait" | "bad" | "plain" } {
+  const s = (status || "pending").toLowerCase();
+  if (s.includes("success") || s.includes("complete")) return { label: "Paid", tone: "good" };
+  if (s.includes("pending")) return { label: "Not paid yet", tone: "wait" };
+  if (s.includes("fail") || s.includes("cancel")) return { label: "Failed", tone: "bad" };
+  return { label: s.charAt(0).toUpperCase() + s.slice(1), tone: "plain" };
+}

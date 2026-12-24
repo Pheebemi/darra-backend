@@ -1,135 +1,47 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth/auth-context";
-import { DashboardLayout } from "@/components/dashboard/dashboard-layout";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { SafeImage } from "@/components/safe-image";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
-  Plus,
-  Search,
-  Filter,
-  Edit,
-  MoreVertical,
-  Calendar,
-  Users,
-  X,
-  Package,
-  FileText,
-  Music,
-  File,
-  Archive,
-  Video,
-  Ticket,
-  Eye,
-  EyeOff,
-  Loader2,
-} from "lucide-react";
+import { Eye, EyeOff, Pencil, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
+import { DashboardPage, Filters, Rows, Loading, Status } from "@/components/dashboard/dashboard-layout";
+import { Busy, Empty, btn } from "@/components/kit";
+import { Flat } from "@/components/objects/flat";
+import o from "@/components/objects/objects.module.css";
+import { Input } from "@/components/ui/input";
+import { useAuth } from "@/lib/auth/auth-context";
+import { type ApiProduct, toItem, typeLabel } from "@/lib/product";
+import { cn } from "@/lib/utils";
 
-interface Product {
-  id: number;
-  title: string;
+interface Product extends ApiProduct {
   description: string;
-  price: number;
-  product_type: string;
-  cover_image?: string;
-  file?: string;
   created_at: string;
-  event_date?: string;
   ticket_quantity?: number;
-  is_ticket_event?: boolean;
   is_published?: boolean;
-  average_rating?: number | null;
-  review_count?: number;
 }
 
-const PRODUCT_TYPES = [
-  { label: "All Products", value: "", icon: Package, color: "#6B7280" },
-  {
-    label: "PDF Documents",
-    value: "pdf",
-    icon: FileText,
-    color: "#DC2626",
-  },
-  {
-    label: "Audio Files",
-    value: "mp3",
-    icon: Music,
-    color: "#7C3AED",
-  },
-  {
-    label: "Word Documents",
-    value: "docx",
-    icon: File,
-    color: "#2563EB",
-  },
-  {
-    label: "Images",
-    value: "png",
-    icon: FileText,
-    color: "#059669",
-  },
-  {
-    label: "Archives",
-    value: "zip",
-    icon: Archive,
-    color: "#D97706",
-  },
-  {
-    label: "Videos",
-    value: "video",
-    icon: Video,
-    color: "#DC2626",
-  },
-  {
-    label: "Events & Tickets",
-    value: "event",
-    icon: Ticket,
-    color: "#EC4899",
-  },
+const TYPES = [
+  { id: "", label: "Everything" },
+  { id: "pdf", label: "PDFs" },
+  { id: "docx", label: "Word files" },
+  { id: "mp3", label: "Audio" },
+  { id: "png", label: "Images" },
+  { id: "zip", label: "Zip files" },
+  { id: "video", label: "Videos" },
+  { id: "event", label: "Events" },
 ];
+const isType = (p: Product, type: string) =>
+  !type || (type === "event" ? p.product_type === "event" || !!p.is_ticket_event : p.product_type === type);
 
 export default function InventoryPage() {
-  const { user, isAuthenticated, initialized } = useAuth();
-  const router = useRouter();
-
+  const { isAuthenticated } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [filterType, setFilterType] = useState("");
-  const [showFilterModal, setShowFilterModal] = useState(false);
+  const [type, setType] = useState("");
   const [publishingId, setPublishingId] = useState<number | null>(null);
 
   useEffect(() => {
-    if (initialized && !isAuthenticated) {
-      router.push("/login");
-    }
-  }, [isAuthenticated, initialized, router]);
-
-  useEffect(() => {
-    if (isAuthenticated) {
-      fetchProducts();
-    }
+    if (isAuthenticated) fetchProducts();
   }, [isAuthenticated]);
 
   const fetchProducts = async () => {
@@ -142,21 +54,11 @@ export default function InventoryPage() {
       } else {
         toast.error("Failed to fetch products");
       }
-    } catch (error: any) {
-      console.error("Error fetching products:", error);
+    } catch {
       toast.error("Failed to load products");
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleProductPress = (product: Product) => {
-    // For now, navigate to edit page. You can create a detail page later if needed
-    router.push(`/dashboard/seller/create-event?edit=${product.id}`);
-  };
-
-  const handleEditProduct = (product: Product) => {
-    router.push(`/dashboard/seller/create-event?edit=${product.id}`);
   };
 
   const togglePublish = async (product: Product) => {
@@ -180,7 +82,7 @@ export default function InventoryPage() {
           p.id === product.id ? { ...p, is_published: data.is_published } : p
         )
       );
-      toast.success(data.is_published ? "Product published" : "Moved to drafts");
+      toast.success(data.is_published ? "It's on sale" : "Hidden from buyers");
     } catch {
       setProducts((prev) =>
         prev.map((p) =>
@@ -193,366 +95,66 @@ export default function InventoryPage() {
     }
   };
 
-  const clearSearch = () => {
-    setSearch("");
-  };
-
-  const clearFilter = () => {
-    setFilterType("");
-    setShowFilterModal(false);
-  };
-
-  const selectFilter = (value: string) => {
-    setFilterType(value);
-    setShowFilterModal(false);
-  };
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
-
-  const getProductTypeIcon = (type: string) => {
-    const productType = PRODUCT_TYPES.find((pt) => pt.value === type);
-    return productType ? productType.icon : Package;
-  };
-
-  const getProductTypeColor = (type: string) => {
-    const productType = PRODUCT_TYPES.find((pt) => pt.value === type);
-    return productType ? productType.color : "#6B7280";
-  };
-
-  // Filtered products
-  const filteredProducts = products.filter((p) => {
-    if (filterType === "event") {
-      return p.product_type === "event" || p.is_ticket_event === true;
-    }
-    if (filterType && filterType !== "event") {
-      return p.product_type === filterType;
-    }
-    return true;
-  }).filter((p) => {
-    const matchesSearch =
-      p.title.toLowerCase().includes(search.toLowerCase()) ||
-      (p.description?.toLowerCase().includes(search.toLowerCase()));
-    return matchesSearch;
-  });
-
-  const getActiveFilterLabel = () => {
-    const activeFilter = PRODUCT_TYPES.find((type) => type.value === filterType);
-    return activeFilter ? activeFilter.label : "All Products";
-  };
-
-  const hasActiveFilters = search.length > 0 || filterType.length > 0;
-
-  if (!initialized || !isAuthenticated) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <p className="text-foreground/70">Loading...</p>
-      </div>
-    );
-  }
-
-  const userType = (user?.user_type || "buyer").toLowerCase();
-  if (userType !== "seller") {
-    router.push("/dashboard/buyer");
-    return null;
-  }
+  const q = search.trim().toLowerCase();
+  const shown = products.filter((p) => isType(p, type) && (!q || `${p.title} ${p.description ?? ""}`.toLowerCase().includes(q)));
+  // Only offer the kinds this seller actually has.
+  const types = TYPES.filter((t) => !t.id || products.some((p) => isType(p, t.id)));
+  const drafts = products.filter((p) => p.is_published === false).length;
 
   return (
-    <DashboardLayout>
-      <div className="mx-auto max-w-7xl px-6 py-8">
-        {/* Header */}
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-accent-link">Catalog</p>
-            <h1 className="text-2xl font-semibold text-ink sm:text-3xl">My Products</h1>
-            <p className="mt-1 text-sm text-body">
-              {products.length} {products.length === 1 ? "product" : "products"}
-            </p>
+    <DashboardPage
+      role="seller" title="Products"
+      lead={!loading && products.length > 0 && `${products.length - drafts} on sale${drafts ? `, ${drafts} hidden` : ""}`}
+      actions={<Link href="/dashboard/seller/create-event" className={btn({ size: "lg" })}><Plus /> Add a product</Link>}
+    >
+      {loading ? <Loading rows={5} /> : products.length === 0 ? (
+        <Empty title="Put up your first product." action={<Link href="/dashboard/seller/create-event" className={btn()}><Plus /> Add a product</Link>}>
+          An eBook, a song, a template, or tickets to an event.
+        </Empty>
+      ) : (
+        <>
+          <div className="mb-7 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            {types.length > 2 ? <Filters label="Kind of product" value={type} onChange={setType} options={types} /> : <span />}
+            <div className="relative xl:w-80">
+              <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-body" />
+              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search your products" aria-label="Search your products" className="rounded-full pl-12" />
+            </div>
           </div>
-          <Button asChild>
-            <Link href="/dashboard/seller/create-event">
-              <Plus className="mr-2 h-4 w-4" />
-              Create Product
-            </Link>
-          </Button>
-        </div>
 
-        {/* Search and Filter Section */}
-        <div className="mb-6 flex gap-3">
-          <div className="relative flex-1">
-            <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-            <Input
-              placeholder="Search products, descriptions..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="h-11 rounded-full pl-11"
-            />
-            {search.length > 0 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2 p-0"
-                onClick={clearSearch}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
-          <Dialog open={showFilterModal} onOpenChange={setShowFilterModal}>
-            <DialogTrigger asChild>
-              <Button variant="outline">
-                <Filter className="mr-2 h-4 w-4" />
-                {filterType ? getActiveFilterLabel() : "Filter"}
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Filter Products</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-2">
-                {PRODUCT_TYPES.map((type) => {
-                  const Icon = type.icon;
-                  return (
-                    <Button
-                      key={type.value}
-                      variant={filterType === type.value ? "default" : "ghost"}
-                      className="w-full justify-start"
-                      onClick={() => selectFilter(type.value)}
-                    >
-                      <Icon
-                        className="mr-2 h-4 w-4"
-                        style={{ color: type.color }}
-                      />
-                      {type.label}
-                    </Button>
-                  );
-                })}
-              </div>
-              {filterType && (
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={clearFilter}
-                >
-                  Clear Filter
-                </Button>
-              )}
-            </DialogContent>
-          </Dialog>
-        </div>
-
-        {/* Active Filters */}
-        {hasActiveFilters && (
-          <div className="mb-6 flex flex-wrap gap-2">
-            {search.length > 0 && (
-              <Badge variant="secondary" className="gap-2">
-                <Search className="h-3 w-3" />
-                "{search}"
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-4 w-4 p-0"
-                  onClick={clearSearch}
-                >
-                  <X className="h-3 w-3" />
-                </Button>
-              </Badge>
-            )}
-            {filterType && (
-              <Badge variant="secondary" className="gap-2">
-                {getActiveFilterLabel()}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-4 w-4 p-0"
-                  onClick={clearFilter}
-                >
-                  <X className="h-3 w-3" />
-                </Button>
-              </Badge>
-            )}
-            <p className="text-sm text-muted-foreground">
-              {filteredProducts.length} result
-              {filteredProducts.length !== 1 ? "s" : ""} found
-            </p>
-          </div>
-        )}
-
-        {/* Products List */}
-        {loading ? (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <Card key={i}>
-                <Skeleton className="h-48 w-full" />
-                <CardHeader>
-                  <Skeleton className="h-4 w-3/4" />
-                  <Skeleton className="h-4 w-full" />
-                </CardHeader>
-                <CardContent>
-                  <Skeleton className="h-10 w-full" />
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        ) : filteredProducts.length > 0 ? (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {filteredProducts.map((product) => {
-              const Icon = getProductTypeIcon(product.product_type);
-              const color = getProductTypeColor(product.product_type);
-
-              return (
-                <Card
-                  key={product.id}
-                  className="group cursor-pointer overflow-hidden pt-0 transition-shadow duration-300 hover:shadow-xl"
-                  onClick={() => handleProductPress(product)}
-                >
-                  {product.cover_image && (
-                    <div className="relative h-48 w-full">
-                      <SafeImage
-                        src={product.cover_image}
-                        alt={product.title}
-                        fill
-                        className="object-cover"
-                      />
-                    </div>
-                  )}
-                  <CardHeader>
-                    <div className="mb-2 flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <Badge
-                          variant="secondary"
-                          style={{ backgroundColor: `${color}20`, color }}
-                        >
-                          <Icon className="mr-1 h-3 w-3" />
-                          {product.product_type.toUpperCase()}
-                        </Badge>
-                        {product.is_published === false && (
-                          <Badge className="border-0 bg-warn-soft text-warn hover:bg-warn-soft">
-                            <EyeOff className="mr-1 h-3 w-3" />
-                            Draft
-                          </Badge>
-                        )}
+          {shown.length === 0 ? (
+            <Empty title="Nothing matches that." action={<button type="button" onClick={() => { setSearch(""); setType(""); }} className={btn()}>Show everything</button>} />
+          ) : (
+            <Rows>
+              {shown.map((product) => {
+                const item = toItem(product);
+                const live = product.is_published !== false;
+                const edit = `/dashboard/seller/create-event?edit=${product.id}`;
+                return (
+                  <li key={product.id} className="flex gap-4 py-6 sm:gap-7">
+                    <Link href={edit} className={cn(o.slot, "h-32 w-24 shrink-0 sm:h-40 sm:w-32", !live && "opacity-50")} aria-hidden="true" tabIndex={-1}><Flat art={item} shape={item.shape} /></Link>
+                    <div className="flex min-w-0 flex-1 flex-col items-start">
+                      <div className="flex w-full flex-wrap items-start justify-between gap-x-6 gap-y-1">
+                        <Link href={edit} className="line-clamp-2 min-w-0 flex-1 basis-56 text-xl font-bold leading-tight tracking-tight text-ink hover:text-accent-link sm:text-2xl">{product.title}</Link>
+                        <p className="shrink-0 text-xl font-extrabold tabular-nums text-ink sm:text-2xl">{item.price}</p>
                       </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleEditProduct(product);
-                        }}
-                      >
-                        <MoreVertical className="h-4 w-4" />
-                      </Button>
-                    </div>
-                    <CardTitle className="line-clamp-2 text-ink transition-colors group-hover:text-accent-link">{product.title}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <p className="mb-4 line-clamp-3 text-sm text-muted-foreground">
-                      {product.description}
-                    </p>
-                    {product.event_date && (
-                      <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground">
-                        <Calendar className="h-4 w-4" />
-                        {formatDate(product.event_date)}
-                      </div>
-                    )}
-                    {product.ticket_quantity && (
-                      <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground">
-                        <Users className="h-4 w-4" />
-                        {product.ticket_quantity} tickets
-                      </div>
-                    )}
-                    <div className="mt-4 flex items-center justify-between">
-                      <span className="text-lg font-bold text-ink">
-                        ₦{product.price.toLocaleString()}
-                      </span>
-                      <div className="flex gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleEditProduct(product);
-                          }}
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          title={
-                            product.is_published === false
-                              ? "Publish this product"
-                              : "Move to drafts"
-                          }
-                          disabled={publishingId === product.id}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            togglePublish(product);
-                          }}
-                        >
-                          {publishingId === product.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : product.is_published === false ? (
-                            <Eye className="h-4 w-4" />
-                          ) : (
-                            <EyeOff className="h-4 w-4" />
-                          )}
-                        </Button>
+                      <p className="mt-1 text-body">
+                        {[typeLabel(product.product_type), item.when, product.ticket_quantity ? `${product.ticket_quantity} tickets` : null].filter(Boolean).join(" · ")}
+                      </p>
+                      <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
+                        <Status tone={live ? "good" : "wait"}>{live ? "On sale" : "Hidden"}</Status>
+                        <Link href={edit} className={btn({ tone: "soft", size: "sm" })}><Pencil /> Edit</Link>
+                        <button type="button" onClick={() => togglePublish(product)} disabled={publishingId === product.id} className={btn({ tone: "quiet", size: "sm" })}>
+                          <Busy on={publishingId === product.id} label="Saving">{live ? <><EyeOff /> Hide</> : <><Eye /> Put on sale</>}</Busy>
+                        </button>
                       </div>
                     </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
-        ) : (
-          <Card>
-            <CardContent className="flex flex-col items-center justify-center py-12">
-              <img
-                src={hasActiveFilters ? "/illustrations/web-search.svg" : "/illustrations/blank-canvas.svg"}
-                alt=""
-                className="mb-6 h-32 w-auto"
-              />
-              <h2 className="mb-1 text-xl font-semibold text-ink">
-                {hasActiveFilters ? "No products found" : "No products yet"}
-              </h2>
-              <p className="mb-6 text-center text-body">
-                {hasActiveFilters
-                  ? "Try adjusting your search or filter criteria"
-                  : "Create your first product to start selling"}
-              </p>
-              {hasActiveFilters ? (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setSearch("");
-                    setFilterType("");
-                  }}
-                >
-                  Clear Filters
-                </Button>
-              ) : (
-                <Button asChild>
-                  <Link href="/dashboard/seller/create-event">
-                    <Plus className="mr-2 h-4 w-4" />
-                    Create Product
-                  </Link>
-                </Button>
-              )}
-            </CardContent>
-          </Card>
-        )}
-      </div>
-    </DashboardLayout>
+                  </li>
+                );
+              })}
+            </Rows>
+          )}
+        </>
+      )}
+    </DashboardPage>
   );
 }
-
