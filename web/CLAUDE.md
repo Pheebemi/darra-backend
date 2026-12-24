@@ -41,7 +41,7 @@ component written with them works in both themes. Avoid raw colours like
 | `bg-brand-soft`, `bg-brand-softer` | Subtle brand-tinted backgrounds |
 | `bg-brand-500` (hover `bg-brand-600`) | Primary buttons and badges — Darra blue **#5465FF** |
 | `text-ok` / `bg-ok-soft`, `text-warn` / `bg-warn-soft`, `text-err` / `bg-err-soft` | Status |
-| `bg-ink-dark` | Sections that are dark in **both** themes (spotlight card, footer) |
+| `bg-ink-dark` | Sections that are dark in **both** themes (footer, dashboard sidebar) |
 
 Watch out: `text-ink` turns near-white in dark mode. On something that stays
 white in both themes (e.g. a white button on `bg-ink-dark`), use `text-ink-dark`,
@@ -58,9 +58,8 @@ or the text disappears in dark mode.
 
 ## Routes
 
-- `/` home (featured partner spotlight, hero, product grid)
-- `/new-home` the redesigned home page on trial. Unlisted and noindex, with its own
-  header and footer; nothing links to it yet
+- `/` home: 3D hero, a section for each category that has something on sale, the
+  "Just added" shelf and the seller try-on. It has its own header and footer
 - `/products`, `/products/[id]` browse and detail (events show tiers, map, countdown);
   `/products?type=event|pdf|docx|mp3` opens on that category
 - `/stores`, `/store/[brand_slug]` seller stores
@@ -73,10 +72,11 @@ or the text disappears in dark mode.
 ## Useful shared pieces
 
 - `src/lib/featured.ts` — the staff-featured product (partner event) used by
-  `featured-bar.tsx` (announcement strip) and `featured-spotlight.tsx` (home card).
+  `featured-bar.tsx` (announcement strip on every page but home). On the home page a
+  featured event is the first one on the 3D ticket.
 - `src/lib/countdown.ts` — `useEventPhase(start, end)` for live event countdowns
   (upcoming / happening now / ended), ticking each second.
-- `src/components/home3d/` — the redesigned home page. Products are shown as objects:
+- `src/components/home3d/` — the home page. Products are shown as objects:
   event = ticket, eBook = book, audio = record. `stage.ts` runs one see-through
   three.js canvas over the page, and each object follows the `data-slot3d` box CSS
   puts in the layout. `flat.tsx` holds the flat versions, which show first and stay

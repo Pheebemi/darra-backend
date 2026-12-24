@@ -15,8 +15,8 @@ export function LayoutWrapper({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
-  // The redesigned home page brings its own header and footer.
-  if (pathname === "/new-home") {
+  // The home page brings its own header and footer.
+  if (pathname === "/") {
     return (
       <>
         {children}

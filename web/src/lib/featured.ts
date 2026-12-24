@@ -52,11 +52,3 @@ export function useFeaturedProduct() {
   }, []);
   return product;
 }
-
-export const minTicketPrice = (p: FeaturedProduct): number | null => {
-  if (p.is_ticket_event && p.ticket_tiers?.length) {
-    const prices = p.ticket_tiers.filter((t) => !t.is_sold_out).map((t) => t.price);
-    return prices.length ? Math.min(...prices) : null;
-  }
-  return p.price || null;
-};

@@ -121,9 +121,9 @@ export function Nav() {
 }
 
 const FOOTER = [
-  { title: "Shop", links: [["Browse products", "/products"], ["Browse stores", "/stores"], ["My account", "/dashboard/buyer"], ["Sell on Darra", "/dashboard/seller"]] },
-  { title: "Company", links: [["About us", "/about"], ["Blog", "/blog"], ["Careers", "/careers"], ["Help and FAQ", "/faq"], ["Contact", "/contact"]] },
-  { title: "Legal", links: [["Privacy", "/privacy"], ["Terms", "/terms"], ["Cookies", "/cookies"], ["Refunds", "/refunds"]] },
+  { title: "Shop", links: [["Browse products", "/products"], ["Browse stores", "/stores"], ["My library", "/dashboard/buyer/library"]] },
+  { title: "Sell", links: [["Open a store", "/register"], ["Seller dashboard", "/dashboard/seller"]] },
+  { title: "Help", links: [["Questions and answers", "/faq"], ["Terms", "/terms"], ["Privacy", "/privacy"]] },
 ];
 
 export function Footer() {

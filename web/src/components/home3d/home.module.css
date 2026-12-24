@@ -1,4 +1,4 @@
-/* The new home page. Plain CSS rather than utilities for the parts that are
+/* The home page. Plain CSS rather than utilities for the parts that are
    drawn (tickets, books, record sleeves) or sized from their container. */
 
 .page { overflow-x: clip; }

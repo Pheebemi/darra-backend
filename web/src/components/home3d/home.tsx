@@ -46,7 +46,7 @@ function canRun3d() {
   return !!document.createElement("canvas").getContext("webgl2");
 }
 
-export function NewHome({ data }: { data: HomeData }) {
+export function Home({ data }: { data: HomeData }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);

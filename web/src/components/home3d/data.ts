@@ -16,6 +16,7 @@ interface ApiProduct {
   ticket_tiers?: { price: number | string; is_sold_out?: boolean }[];
   event_date?: string | null;
   event_end_date?: string | null;
+  is_featured?: boolean;
   location?: string | null;
 }
 
@@ -93,7 +94,9 @@ export async function getHomeData(): Promise<HomeData> {
   ]);
   const now = Date.now();
   const over = (p: ApiProduct) => !!p.event_date && now >= eventEndMs(p.event_date, p.event_end_date);
-  const soonest = (a: ApiProduct, b: ApiProduct) =>
+  // A partner event promoted in the Django admin leads, then whatever is soonest.
+  const order = (a: ApiProduct, b: ApiProduct) =>
+    Number(!!b.is_featured) - Number(!!a.is_featured) ||
     new Date(a.event_date ?? 0).getTime() - new Date(b.event_date ?? 0).getTime();
 
   const partner = events.find((p) => p.slug === SHOWCASE.slug);
@@ -107,7 +110,7 @@ export async function getHomeData(): Promise<HomeData> {
           when: null,
         }
       : null,
-    events: events.filter((p) => !over(p)).sort(soonest).slice(0, 3).map(toItem),
+    events: events.filter((p) => !over(p)).sort(order).slice(0, 3).map(toItem),
     books: [...pdf, ...docx].slice(0, 3).map(toItem),
     music: music.map(toItem),
     latest: latest.filter((p) => !over(p)).slice(0, 10).map(toItem),
