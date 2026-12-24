@@ -16,9 +16,18 @@ interface ApiProduct {
   ticket_tiers?: { price: number | string; is_sold_out?: boolean }[];
   event_date?: string | null;
   event_end_date?: string | null;
+  location?: string | null;
 }
 
 const SHAPES: Record<string, Shape> = { event: "ticket", pdf: "book", docx: "book", mp3: "disc" };
+
+// The partner event the hero ticket shows until another event goes on sale.
+// It has its own simple cover, because the event's flyer is too busy at this size.
+const SHOWCASE = {
+  slug: "taraba-social-media-festival",
+  title: "TASOMFEST",
+  cover: "/tasomfest/ticket-cover.jpg",
+};
 
 const naira = (n: number) => (n > 0 ? `₦${n.toLocaleString("en-NG")}` : "Free");
 
@@ -37,6 +46,12 @@ const WHEN = new Intl.DateTimeFormat("en-GB", {
   hour12: true, timeZone: "Africa/Lagos",
 });
 
+/** "Roadblock, Jalingo, Taraba State" becomes "Jalingo, Taraba State". */
+function place(location?: string | null): string | null {
+  const parts = (location ?? "").split(",").map((x) => x.trim()).filter((x) => x && !/^nigeria$/i.test(x));
+  return parts.slice(-2).join(", ") || null;
+}
+
 function toItem(p: ApiProduct): Item {
   const raw = p.cover_image_url || p.cover_image || null;
   const date = p.event_date ? new Date(p.event_date) : null;
@@ -49,6 +64,7 @@ function toItem(p: ApiProduct): Item {
     cover: raw ? (raw.startsWith("http") ? raw : `${BACKEND}${raw}`) : null,
     shape: SHAPES[p.product_type] ?? "card",
     when: date && !Number.isNaN(date.getTime()) ? WHEN.format(date) : null,
+    where: place(p.location),
   };
 }
 
@@ -80,7 +96,17 @@ export async function getHomeData(): Promise<HomeData> {
   const soonest = (a: ApiProduct, b: ApiProduct) =>
     new Date(a.event_date ?? 0).getTime() - new Date(b.event_date ?? 0).getTime();
 
+  const partner = events.find((p) => p.slug === SHOWCASE.slug);
+
   return {
+    showcase: partner
+      ? {
+          ...toItem(partner),
+          title: SHOWCASE.title,
+          cover: SHOWCASE.cover,
+          when: null,
+        }
+      : null,
     events: events.filter((p) => !over(p)).sort(soonest).slice(0, 3).map(toItem),
     books: [...pdf, ...docx].slice(0, 3).map(toItem),
     music: music.map(toItem),

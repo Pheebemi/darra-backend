@@ -58,7 +58,9 @@ export function NewHome({ data }: { data: HomeData }) {
   const [picture, setPicture] = useState<string | null>(null);
   const [off, setOff] = useState(false);
 
-  const art = (kind: Kind): Art => lists[kind][on[kind]] ?? BLANK;
+  // Only the hero's ticket falls back to the partner event; the Events section
+  // lists what can still be bought.
+  const wearing = (kind: Kind): Item | null => lists[kind][on[kind]] ?? (kind === "ticket" ? data.showcase : null);
 
   useEffect(() => {
     // ?3d=1 forces the 3D on, ?3d=0 forces the flat version, for testing.
@@ -81,7 +83,7 @@ export function NewHome({ data }: { data: HomeData }) {
         });
         stage.current = made;
         await made.start(
-          { ticket: lists.ticket[0] ?? BLANK, book: lists.book[0] ?? BLANK, disc: lists.disc[0] ?? BLANK },
+          { ticket: lists.ticket[0] ?? data.showcase ?? BLANK, book: lists.book[0] ?? BLANK, disc: lists.disc[0] ?? BLANK },
           YOURS,
         );
       } catch {
@@ -104,7 +106,7 @@ export function NewHome({ data }: { data: HomeData }) {
       el?.removeAttribute("data-live");
       surface?.removeAttribute("data-on");
     };
-  }, [lists]);
+  }, [lists, data.showcase]);
 
   const choose = (kind: Kind, i: number) => {
     if (on[kind] === i || !lists[kind][i]) return;
@@ -145,13 +147,13 @@ export function NewHome({ data }: { data: HomeData }) {
   grabs.current ??= { ticket: grab("ticket"), book: grab("book"), disc: grab("disc") };
 
   const slot = (kind: Kind, name: "hero" | "main", cls = "") => {
-    const item = lists[kind][on[kind]];
+    const item = wearing(kind);
     const props = {
       className: `${s.slot} ${s.drag} ${cls}`,
       "data-slot3d": `${kind}:${name}`,
       ...grabs.current![kind],
     };
-    const flat = <Flat art={art(kind)} shape={kind} eager={name === "hero"} />;
+    const flat = <Flat art={item ?? BLANK} shape={kind} eager={name === "hero"} />;
     return item
       ? <Link href={item.href} draggable={false} aria-label={`Open ${item.title}`} {...props}>{flat}</Link>
       : <div {...props}>{flat}</div>;

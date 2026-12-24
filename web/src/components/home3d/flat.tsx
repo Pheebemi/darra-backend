@@ -50,7 +50,7 @@ export function Flat({ art, shape, eager }: { art: Art; shape: Shape; eager?: bo
             <div className={s.ticketArt}>{cover}</div>
             <div className={s.stub}>
               <p><b>{art.title || "Darra"}</b>{art.when && <small>{art.when}</small>}</p>
-              <i>Admit one</i>
+              <i>{art.where || "Admit one"}</i>
               <svg viewBox={`0 0 ${QR_SIZE} ${QR_SIZE}`} aria-hidden="true" shapeRendering="crispEdges"><path d={QR_PATH} fill="currentColor" /></svg>
             </div>
           </div>

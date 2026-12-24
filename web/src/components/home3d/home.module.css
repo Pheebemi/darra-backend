@@ -104,7 +104,7 @@
 .stub { position: absolute; inset: 71.5% 6.5% 4%; display: grid; grid-template-columns: minmax(0, 1fr) 32cqw; gap: 4.5cqw; }
 .stub b { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 6.7cqw; line-height: 1.08; font-weight: 800; }
 .stub small { display: block; margin-top: 2cqw; font-size: 4.2cqw; line-height: 1.25; font-weight: 600; color: #363AF5; }
-.stub i { position: absolute; left: 0; bottom: 0; font-size: 3.9cqw; font-style: normal; font-weight: 600; color: #4B5563; }
+.stub i { position: absolute; left: 0; bottom: 0; white-space: nowrap; font-size: 3.9cqw; font-style: normal; font-weight: 600; color: #4B5563; }
 .stub svg { width: 100%; height: auto; }
 
 .book {

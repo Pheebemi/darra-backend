@@ -12,10 +12,14 @@ export interface Item {
   shape: Shape;
   /** Already formatted in Nigerian time, e.g. "Fri 18 Dec, 9:00 am". */
   when: string | null;
+  /** Town and state, e.g. "Jalingo, Taraba State". */
+  where: string | null;
 }
 
 export interface HomeData {
   events: Item[];
+  /** Worn by the ticket in the hero while no event is on sale. */
+  showcase: Item | null;
   books: Item[];
   music: Item[];
   latest: Item[];
@@ -26,5 +30,6 @@ export interface Art {
   title: string;
   seller?: string;
   when?: string | null;
+  where?: string | null;
   cover: string | null;
 }
