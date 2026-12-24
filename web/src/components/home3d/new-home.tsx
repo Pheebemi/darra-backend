@@ -10,8 +10,11 @@ import type { Art, HomeData, Item, Kind } from "./types";
 
 const KINDS: Kind[] = ["ticket", "book", "disc"];
 
-// Worn when a category has nothing on sale yet, and by the seller's try-on.
-const EMPTY: Record<Kind, Art> = {
+// What the hero wears for a category with nothing on sale: brand art, no name.
+const BLANK: Art = { title: "", cover: null };
+
+// The seller's try-on, before they pick a picture.
+const YOURS: Record<Kind, Art> = {
   ticket: { title: "Your event", cover: null },
   book: { title: "Your book", cover: null },
   disc: { title: "Your music", cover: null },
@@ -19,19 +22,16 @@ const EMPTY: Record<Kind, Art> = {
 
 const SECTIONS = [
   {
-    kind: "ticket", key: "events", band: s.events, title: "Events", flip: false, all: "/products?type=event",
+    kind: "ticket", key: "events", band: s.events, title: "Events", all: "/products?type=event",
     blurb: "Your ticket is a QR code. It goes to your email and your library, and gets scanned at the gate.",
-    none: "No events on sale right now. Hosting one? Put it up and sell tickets here.",
   },
   {
-    kind: "book", key: "books", band: s.books, title: "Books", flip: true, all: "/products?type=pdf",
+    kind: "book", key: "books", band: s.books, title: "Books", all: "/products?type=pdf",
     blurb: "Pay once, download it, and find it again in your library any time.",
-    none: "No books up yet. Wrote one? Yours could be the first.",
   },
   {
-    kind: "disc", key: "music", band: s.music, title: "Music", flip: false, all: "/products?type=mp3",
+    kind: "disc", key: "music", band: s.music, title: "Music", all: "/products?type=mp3",
     blurb: "Songs, beats and audio, straight from the people who made them.",
-    none: "No music up yet. Made some? Yours could be the first.",
   },
 ] as const;
 
@@ -58,7 +58,7 @@ export function NewHome({ data }: { data: HomeData }) {
   const [picture, setPicture] = useState<string | null>(null);
   const [off, setOff] = useState(false);
 
-  const art = (kind: Kind): Art => lists[kind][on[kind]] ?? EMPTY[kind];
+  const art = (kind: Kind): Art => lists[kind][on[kind]] ?? BLANK;
 
   useEffect(() => {
     // ?3d=1 forces the 3D on, ?3d=0 forces the flat version, for testing.
@@ -81,8 +81,8 @@ export function NewHome({ data }: { data: HomeData }) {
         });
         stage.current = made;
         await made.start(
-          { ticket: lists.ticket[0] ?? EMPTY.ticket, book: lists.book[0] ?? EMPTY.book, disc: lists.disc[0] ?? EMPTY.disc },
-          EMPTY,
+          { ticket: lists.ticket[0] ?? BLANK, book: lists.book[0] ?? BLANK, disc: lists.disc[0] ?? BLANK },
+          YOURS,
         );
       } catch {
         // No WebGL after all: the flat objects are already on the page.
@@ -117,7 +117,7 @@ export function NewHome({ data }: { data: HomeData }) {
     if (picture) URL.revokeObjectURL(picture);
     const url = URL.createObjectURL(file);
     setPicture(url);
-    KINDS.forEach((k) => stage.current?.wear(k, "sell", { ...EMPTY[k], cover: url }));
+    KINDS.forEach((k) => stage.current?.wear(k, "sell", { ...YOURS[k], cover: url }));
   };
 
   // Dragging turns the object; a plain tap still opens the product.
@@ -181,31 +181,30 @@ export function NewHome({ data }: { data: HomeData }) {
           </div>
         </section>
 
-        {SECTIONS.map((sec) => {
+        {/* A category with nothing on sale is left out rather than shown empty. */}
+        {SECTIONS.filter((sec) => lists[sec.kind].length > 0).map((sec, n) => {
           const items = lists[sec.kind];
           const at = on[sec.kind];
           return (
-            <section key={sec.key} id={sec.key} className={`${s.band} ${s.category} ${sec.band} ${sec.flip ? s.flip : ""}`}>
+            <section key={sec.key} id={sec.key} className={`${s.band} ${s.category} ${sec.band} ${n % 2 ? s.flip : ""}`}>
               <div>
                 <h2>{sec.title}</h2>
                 <div className={`${s.front} mt-7 max-w-xl`}>
-                  <p className="mb-7 max-w-md text-lg leading-snug" style={{ color: "var(--soft)" }}>{items.length ? sec.blurb : sec.none}</p>
-                  {items.length > 0 && (
-                    <ul className={s.list}>
-                      {items.map((item, i) => (
-                        <li key={item.id} data-on={items.length > 1 && i === at ? "" : undefined}
-                          onPointerEnter={(e) => e.pointerType === "mouse" && choose(sec.kind, i)}>
-                          <Link href={item.href} onFocus={() => choose(sec.kind, i)}>
-                            <span>{item.title}</span>
-                            <span>{item.price}</span>
-                            <span>{item.when ?? item.seller}</span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <Link href={items.length ? sec.all : "/register"} className="mt-6 inline-flex min-h-11 items-center gap-2 text-lg font-bold underline-offset-4 hover:underline">
-                    {items.length ? `All ${sec.title.toLowerCase()}` : "Start selling"} <ArrowRight className="h-5 w-5" />
+                  <p className="mb-7 max-w-md text-lg leading-snug" style={{ color: "var(--soft)" }}>{sec.blurb}</p>
+                  <ul className={s.list}>
+                    {items.map((item, i) => (
+                      <li key={item.id} data-on={items.length > 1 && i === at ? "" : undefined}
+                        onPointerEnter={(e) => e.pointerType === "mouse" && choose(sec.kind, i)}>
+                        <Link href={item.href} onFocus={() => choose(sec.kind, i)}>
+                          <span>{item.title}</span>
+                          <span>{item.price}</span>
+                          <span>{item.when ?? item.seller}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  <Link href={sec.all} className="mt-6 inline-flex min-h-11 items-center gap-2 text-lg font-bold underline-offset-4 hover:underline">
+                    All {sec.title.toLowerCase()} <ArrowRight className="h-5 w-5" />
                   </Link>
                 </div>
               </div>
@@ -251,7 +250,7 @@ export function NewHome({ data }: { data: HomeData }) {
           <div className={s.trio}>
             {KINDS.map((k) => (
               <div key={k} className={s.slot} data-slot3d={`${k}:sell`}>
-                <Flat art={{ ...EMPTY[k], cover: picture }} shape={k} />
+                <Flat art={{ ...YOURS[k], cover: picture }} shape={k} />
               </div>
             ))}
           </div>

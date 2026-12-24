@@ -146,6 +146,8 @@
   overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: max(5vw, 20px);
   scrollbar-width: none;
 }
+/* No tickets on the shelf: lower it to the height of a book. */
+.row:not(:has([data-shape=ticket])) { --tall: 312px; }
 .row::-webkit-scrollbar { display: none; }
 .item { position: relative; flex: none; scroll-snap-align: start; }
 /* One piece of plank per item; together they make the shelf they stand on. */
@@ -192,6 +194,7 @@
   .solid, .line { min-height: 52px; padding-inline: 18px; font-size: 1rem; }
   .sell { padding-bottom: 104px; gap: 28px; }
   .row { --tall: 330px; }
+  .row:not(:has([data-shape=ticket])) { --tall: 266px; }
   .item[data-shape=ticket] { width: 172px; }
   .item[data-shape=book] { width: 176px; }
   .item[data-shape=disc] { width: 276px; }

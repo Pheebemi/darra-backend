@@ -101,7 +101,7 @@ export class Stage {
   private frames: number[] = [];
   private watched = 0;
   private level: number;
-  private key = new THREE.DirectionalLight("#ffffff", 1.75);
+  private key = new THREE.DirectionalLight("#ffffff", 1.6);
   private watcher: ResizeObserver;
   private off: (() => void)[] = [];
 
@@ -284,7 +284,13 @@ export class Stage {
       t = smooth(((mid - up.y) / (down.y - up.y) - 0.08) / 0.84);
     }
 
-    const pick = (s: Slot) => POSES[kind][s.name](calm ? 0 : (s.y - mid) / innerHeight);
+    const pick = (s: Slot) => {
+      const pose = POSES[kind][s.name](calm ? 0 : (s.y - mid) / innerHeight);
+      // Turn towards the text when the layout puts the object on the left. The
+      // book keeps its angle either way, or its spine would be hidden.
+      if (s.name === "main" && kind !== "book" && s.x < this.vw * 0.42) pose.yaw *= -1;
+      return pose;
+    };
     const pa = pick(from);
     const pb = pick(to);
     const want: Pose = {

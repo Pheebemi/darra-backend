@@ -1,4 +1,6 @@
 import Image from "next/image";
+import { useState } from "react";
+import { COVER_RATIO, showWhole } from "./fit";
 import { QR_ROWS, QR_SIZE } from "./qr";
 import s from "./home.module.css";
 import type { Art, Shape } from "./types";
@@ -11,17 +13,30 @@ const QR_PATH = QR_ROWS.map((row, y) =>
 ).join("");
 
 function Cover({ art, shape, eager }: { art: Art; shape: Shape; eager?: boolean }) {
+  const [whole, setWhole] = useState(false);
   if (!art.cover) {
     return <div className={s.plain} data-kind={shape}><span>{art.title}</span></div>;
   }
-  const cls = "absolute inset-0 h-full w-full object-cover object-[50%_30%]";
+  const measure = (img: HTMLImageElement | null) => {
+    if (img?.complete && img.naturalWidth) setWhole(showWhole(img.naturalWidth / img.naturalHeight, COVER_RATIO[shape]));
+  };
+  const cls = `absolute inset-0 h-full w-full ${whole ? "object-contain" : "object-cover object-[50%_30%]"}`;
+  const soft = "absolute inset-0 h-full w-full scale-125 object-cover blur-xl";
   // Local files the visitor picked, and the dev server, skip the optimiser.
   if (/^blob:|\/\/(localhost|127\.0\.0\.1)/.test(art.cover)) {
-    return <img src={art.cover} alt="" draggable={false} className={cls} />;
+    return (
+      <>
+        {whole && <img src={art.cover} alt="" className={soft} />}
+        <img src={art.cover} alt="" draggable={false} ref={measure} onLoad={(e) => measure(e.currentTarget)} className={cls} />
+      </>
+    );
   }
   return (
-    <Image src={art.cover} alt="" fill draggable={false} loading={eager ? "eager" : "lazy"}
-      sizes="(max-width: 767px) 60vw, 30vw" className={cls} />
+    <>
+      {whole && <Image src={art.cover} alt="" fill sizes="32px" className={soft} />}
+      <Image src={art.cover} alt="" fill draggable={false} loading={eager ? "eager" : "lazy"} ref={measure} onLoad={(e) => measure(e.currentTarget)}
+        sizes="(max-width: 767px) 60vw, 30vw" className={cls} />
+    </>
   );
 }
 
@@ -34,7 +49,7 @@ export function Flat({ art, shape, eager }: { art: Art; shape: Shape; eager?: bo
           <div className={s.paper}>
             <div className={s.ticketArt}>{cover}</div>
             <div className={s.stub}>
-              <p><b>{art.title}</b>{art.when && <small>{art.when}</small>}</p>
+              <p><b>{art.title || "Darra"}</b>{art.when && <small>{art.when}</small>}</p>
               <i>Admit one</i>
               <svg viewBox={`0 0 ${QR_SIZE} ${QR_SIZE}`} aria-hidden="true" shapeRendering="crispEdges"><path d={QR_PATH} fill="currentColor" /></svg>
             </div>

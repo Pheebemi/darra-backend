@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { showWhole } from "./fit";
 import { QR_ROWS, QR_SIZE } from "./qr";
 import type { Art, Kind } from "./types";
 
@@ -125,9 +126,18 @@ function brandCover(ctx: CanvasRenderingContext2D, kind: Kind, w: number, h: num
 
 function cover(ctx: CanvasRenderingContext2D, kind: Kind, art: Art, img: HTMLImageElement | null, w: number, h: number) {
   if (!img) return brandCover(ctx, kind, w, h, art.title);
-  const k = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+  const whole = showWhole(img.naturalWidth / img.naturalHeight, w / h);
+  if (whole) {
+    // A tiny copy stretched back up is a cheap blur that works in every browser.
+    const tiny = canvas(10, Math.max(1, Math.round((10 * h) / w)));
+    tiny.ctx.drawImage(img, 0, 0, tiny.c.width, tiny.c.height);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(tiny.c, 0, 0, w, h);
+  }
+  const k = Math[whole ? "min" : "max"](w / img.naturalWidth, h / img.naturalHeight);
   const iw = img.naturalWidth * k;
   const ih = img.naturalHeight * k;
+  if (whole) return ctx.drawImage(img, (w - iw) / 2, (h - ih) / 2, iw, ih);
   // Flyers carry their headline near the top, so crop more from the bottom.
   ctx.drawImage(img, (w - iw) / 2, (h - ih) * 0.3, iw, ih);
 }
@@ -174,7 +184,7 @@ export function ticketFront(art: Art, img: HTMLImageElement | null) {
   const pad = 40;
   const col = w - pad * 2 - code - 30;
   qr(ctx, w - pad - code, top + 66, code);
-  const end = text(ctx, art.title, pad, top + 102, { size: 43, weight: 800, width: col, lines: 3, lead: 1.08 });
+  const end = text(ctx, art.title || "Darra", pad, top + 102, { size: 43, weight: 800, width: col, lines: 3, lead: 1.08 });
   if (art.when) text(ctx, art.when, pad, Math.max(end + 12, top + 200), { size: 27, weight: 600, width: col, lines: 2, lead: 1.25, color: DEEP });
   text(ctx, "Admit one", pad, h - 42, { size: 25, weight: 600, width: col, color: "#4B5563" });
   cutTicket(ctx, w, h);
