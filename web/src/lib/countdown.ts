@@ -1,27 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
+import { eventEndMs } from "@/lib/event-time";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-// Nigeria (WAT) is UTC+1 all year, with no daylight saving.
-const WAT_OFFSET = HOUR;
 
-/**
- * When an event is over: its end time if the seller set a valid one, otherwise
- * the end of its start day in Nigerian time. Without this fallback an event
- * with no end time would read "ended" the moment it started.
- */
-export function eventEndMs(start: string, end?: string | null): number {
-  const startMs = new Date(start).getTime();
-  if (end) {
-    const endMs = new Date(end).getTime();
-    if (!Number.isNaN(endMs) && endMs > startMs) return endMs;
-  }
-  const dayStart = Math.floor((startMs + WAT_OFFSET) / DAY) * DAY - WAT_OFFSET;
-  return dayStart + DAY;
-}
+export { eventEndMs };
 
 export type EventPhase =
   | { kind: "upcoming"; days: number; hours: number; minutes: number; seconds: number }
