@@ -59,7 +59,10 @@ or the text disappears in dark mode.
 ## Routes
 
 - `/` home (featured partner spotlight, hero, product grid)
-- `/products`, `/products/[id]` browse and detail (events show tiers, map, countdown)
+- `/new-home` the redesigned home page on trial. Unlisted and noindex, with its own
+  header and footer; nothing links to it yet
+- `/products`, `/products/[id]` browse and detail (events show tiers, map, countdown);
+  `/products?type=event|pdf|docx|mp3` opens on that category
 - `/stores`, `/store/[brand_slug]` seller stores
 - `/cart`, `/payment/callback` checkout and payment confirmation
 - `/dashboard/buyer/library` My Library; `/dashboard/seller/*` seller tools
@@ -73,6 +76,12 @@ or the text disappears in dark mode.
   `featured-bar.tsx` (announcement strip) and `featured-spotlight.tsx` (home card).
 - `src/lib/countdown.ts` — `useEventPhase(start, end)` for live event countdowns
   (upcoming / happening now / ended), ticking each second.
+- `src/components/home3d/` — the redesigned home page. Products are shown as objects:
+  event = ticket, eBook = book, audio = record. `stage.ts` runs one see-through
+  three.js canvas over the page, and each object follows the `data-slot3d` box CSS
+  puts in the layout. `flat.tsx` holds the flat versions, which show first and stay
+  on slow phones, data saver and browsers without WebGL. `?3d=1` / `?3d=0` force
+  either one.
 - `safe-image.tsx` for remote images; `themed-toaster.tsx` for toasts.
 
 ## Rules

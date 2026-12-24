@@ -1,0 +1,203 @@
+/* The new home page. Plain CSS rather than utilities for the parts that are
+   drawn (tickets, books, record sleeves) or sized from their container. */
+
+.page { overflow-x: clip; }
+
+.canvas {
+  position: fixed; inset: 0 0 auto; z-index: 10;
+  width: 100%; height: 100lvh;
+  pointer-events: none;
+}
+
+/* ── Bands ─────────────────────────────────────────────────────────────── */
+.band { position: relative; padding-inline: max(5vw, 20px); }
+.front { position: relative; z-index: 20; }
+.hero { background: radial-gradient(90% 80% at 72% 42%, #5465FF, #363AF5); color: #fff; }
+.events { background: var(--page); color: var(--ink); --soft: var(--text-body); --rule: color-mix(in srgb, var(--ink) 16%, transparent); --mark: var(--accent-link); }
+.books { background: #161750; color: #fff; --soft: #C2D4FF; --rule: rgb(255 255 255 / .18); --mark: #9CB6FF; }
+.music { background: #5465FF; color: #fff; --soft: #fff; --rule: rgb(255 255 255 / .34); --mark: #fff; }
+.shelf { background: var(--surface); color: var(--ink); }
+.sell { background: #363AF5; color: #fff; }
+
+/* ── Hero ──────────────────────────────────────────────────────────────── */
+.hero { min-height: 100svh; display: flex; flex-direction: column; justify-content: space-between; padding-block: 104px 40px; }
+.hero h1 {
+  font-size: clamp(3.5rem, min(12.6vw, 22svh), 14rem);
+  font-weight: 800; line-height: .88; letter-spacing: -.055em; margin-left: -.045em;
+}
+.hero h1 span { display: block; }
+.cluster { position: absolute; inset: 0; }
+.cluster > .slot { position: absolute; }
+.heroTicket { left: 56%; top: 15%; width: 23%; height: 72%; }
+.heroBook { left: 77%; top: 12%; width: 20%; height: 46%; }
+.heroDisc { left: 73%; top: 58%; width: 25%; height: 32%; }
+
+/* ── One category ──────────────────────────────────────────────────────── */
+.category {
+  min-height: 100svh; padding-block: 112px 72px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center; column-gap: 5vw;
+}
+.category h2 { font-size: clamp(4.25rem, min(15vw, 30svh), 16rem); font-weight: 800; line-height: .82; letter-spacing: -.06em; margin-left: -.045em; white-space: nowrap; }
+.flip .slotBox { order: -1; }
+.slotBox { height: min(76svh, 760px); display: flex; flex-direction: column; }
+.slot { flex: 1; min-height: 0; }
+
+.slot, .flatSlot {
+  container-type: size;
+  display: grid; place-items: center;
+}
+.drag { position: relative; z-index: 20; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.drag:active { cursor: grabbing; }
+.drag:focus-visible { outline: 3px solid currentColor; outline-offset: -6px; border-radius: 24px; }
+
+.list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.list li { border-bottom: 1px solid var(--rule); }
+.list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 20px; padding-block: 16px; }
+.list a > :nth-child(1) { font-size: 1.25rem; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; }
+.list a > :nth-child(2) { font-weight: 700; font-variant-numeric: tabular-nums; }
+.list a > :nth-child(3) { grid-column: 1 / -1; color: var(--soft); font-size: .9375rem; }
+.list a::before { content: ""; position: absolute; }
+.list li { position: relative; transition: padding .3s cubic-bezier(.2, .8, .2, 1); }
+.list li::before {
+  content: ""; position: absolute; left: 0; top: 23px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--mark); transform: scale(0); transition: transform .3s cubic-bezier(.2, .8, .2, 1);
+}
+.list li[data-on] { padding-left: 24px; }
+.list li[data-on]::before { transform: none; }
+
+/* Hovering a row picks the product; touch screens get buttons for it. */
+.picker { display: none; }
+@media (hover: none) { .picker { display: flex; } }
+
+/* ── Buttons ───────────────────────────────────────────────────────────── */
+.solid, .line {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 56px; padding-inline: 28px; border-radius: 999px;
+  font-size: 1.0625rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+  transition: transform .25s cubic-bezier(.2, .8, .2, 1), background-color .2s;
+}
+.solid { background: #fff; color: #060E53; }
+.solid:hover { background: #DDE8FF; }
+.line { box-shadow: inset 0 0 0 2px currentColor; }
+.line:hover { background: rgb(255 255 255 / .14); }
+.solid:active, .line:active { transform: scale(.97); }
+.solid:focus-visible, .line:focus-visible, .solid:focus-within { outline: 3px solid #9CB6FF; outline-offset: 3px; }
+
+/* ── Flat objects: shown first, and kept where 3D is not a good idea ───── */
+.flat { filter: drop-shadow(0 18px 22px rgb(6 14 83 / .28)); }
+/* Fades out under the 3D, but comes back at once if the 3D has to stop. */
+.page[data-live] [data-slot3d] .flat { opacity: 0; transition: opacity .25s; }
+
+.ticket { container-type: size; height: min(100cqh, calc(100cqw / 1.12 * 1.9)); aspect-ratio: 1 / 1.9; }
+/* The bites on each side are cut with a mask, sized from the ticket's width. */
+.paper {
+  position: relative; height: 100%; overflow: hidden;
+  background: #fff; color: #060E53; border-radius: 5.5cqw;
+  --tear: 68.42%;
+  mask:
+    radial-gradient(circle at 0 var(--tear), #0000 5cqw, #000 5.3cqw) left / 50.5% 100% no-repeat,
+    radial-gradient(circle at 100% var(--tear), #0000 5cqw, #000 5.3cqw) right / 50.5% 100% no-repeat;
+}
+.ticketArt { position: absolute; inset: 2.1% 4% 33.7%; border-radius: 2.5cqw; overflow: hidden; }
+.paper::after { content: ""; position: absolute; left: 8%; right: 8%; top: var(--tear); border-top: max(2px, .9cqw) dotted #C2D4FF; }
+.stub { position: absolute; inset: 71.5% 6.5% 4%; display: grid; grid-template-columns: minmax(0, 1fr) 32cqw; gap: 4.5cqw; }
+.stub b { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 6.7cqw; line-height: 1.08; font-weight: 800; }
+.stub small { display: block; margin-top: 2cqw; font-size: 4.2cqw; line-height: 1.25; font-weight: 600; color: #363AF5; }
+.stub i { position: absolute; left: 0; bottom: 0; font-size: 3.9cqw; font-style: normal; font-weight: 600; color: #4B5563; }
+.stub svg { width: 100%; height: auto; }
+
+.book {
+  position: relative; container-type: size; overflow: hidden;
+  height: min(100cqh, calc(100cqw / 1.45 * 1.5)); aspect-ratio: 2 / 3;
+  border-radius: .5% 2.5% 2.5% .5% / .5% 1.7% 1.7% .5%;
+}
+.book::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 9%; background: linear-gradient(90deg, rgb(6 14 83 / .06), rgb(6 14 83 / .4) 45%, rgb(255 255 255 / .25) 62%, transparent); }
+
+.disc { position: relative; height: min(100cqh, calc(100cqw / 1.55)); aspect-ratio: 1; }
+.sleeve { position: absolute; inset: 0; container-type: size; overflow: hidden; border-radius: 1%; }
+.record {
+  position: absolute; inset: 2.5%; border-radius: 50%; translate: 34% 0;
+  background: radial-gradient(circle, #0E1138 3%, #5465FF 3.4% 17%, transparent 17.4%), repeating-radial-gradient(circle, #0E1138 0 1.5px, #1b2060 2.2px 3px);
+}
+
+.card { position: relative; container-type: size; overflow: hidden; height: min(100cqh, calc(100cqw * 1.25)); aspect-ratio: 4 / 5; border-radius: 4% / 3.2%; }
+
+/* Brand art for a product with no picture of its own. */
+.plain { position: absolute; inset: 0; padding: 8cqw; font-size: 12.5cqw; font-weight: 800; line-height: 1.04; letter-spacing: -.02em; color: #fff; }
+.plain span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.plain[data-kind=ticket], .plain[data-kind=card] {
+  background: radial-gradient(circle at 50% 102%, #DDE8FF 34%, #0000 34.4%), repeating-conic-gradient(from 270deg at 50% 102%, #363AF5 0 12.86deg, #5465FF 0 25.71deg);
+}
+.plain[data-kind=book] {
+  color: #060E53;
+  background: radial-gradient(circle at 100% 100%, #161750 27%, #363AF5 27.3% 43.5%, #5465FF 43.8% 60%, #DDE8FF 60.3%);
+}
+.plain[data-kind=disc] {
+  color: #060E53;
+  background: radial-gradient(circle at 56% 72%, #161750 44cqw, #0000 44.4cqw), radial-gradient(circle at 30% 72%, #DDE8FF 44cqw, #9CB6FF 44.4cqw);
+}
+
+/* ── The shelf ─────────────────────────────────────────────────────────── */
+.row {
+  --gap: clamp(28px, 4vw, 64px); --tall: 400px;
+  display: flex; gap: var(--gap);
+  margin-inline: calc(-1 * max(5vw, 20px)); padding: 24px max(5vw, 20px) 32px;
+  overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: max(5vw, 20px);
+  scrollbar-width: none;
+}
+.row::-webkit-scrollbar { display: none; }
+.item { position: relative; flex: none; scroll-snap-align: start; }
+/* One piece of plank per item; together they make the shelf they stand on. */
+.item::before {
+  content: ""; position: absolute; top: var(--tall); left: calc(-1 * max(5vw, 20px)); right: calc(-1 * var(--gap));
+  height: 14px; background: var(--brand-softer); border-bottom: 4px solid #5465FF;
+}
+.item:last-child::before { right: -100vw; }
+.item .flatSlot { position: relative; height: var(--tall); place-items: end start; transition: transform .45s cubic-bezier(.2, .8, .2, 1); transform-origin: 50% 100%; }
+.item .flat { filter: drop-shadow(0 6px 14px rgb(6 14 83 / .3)); }
+.item[data-shape=ticket] { width: 208px; }
+.item[data-shape=book] { width: 204px; }
+.item[data-shape=disc] { width: 330px; }
+.item[data-shape=card] { width: 220px; }
+.item .ticket { height: calc(100cqw * 1.9); }
+.item .book { height: calc(100cqw * 1.5); }
+@media (hover: hover) {
+  .item:hover .flatSlot { transform: perspective(900px) rotateY(-15deg); }
+}
+
+/* ── Sell ──────────────────────────────────────────────────────────────── */
+.sell { min-height: 100svh; padding-block: 104px 56px; display: grid; align-content: center; gap: clamp(20px, 4svh, 40px); }
+.sell h2 { font-size: clamp(3.25rem, min(9.5vw, 18svh), 10rem); font-weight: 800; line-height: .9; letter-spacing: -.055em; }
+.trio { display: grid; grid-template-columns: 26fr 32fr 42fr; height: min(47svh, 480px); gap: 2vw; }
+
+@media (max-width: 767px), (max-width: 1100px) and (orientation: portrait) {
+  .hero { padding-block: 88px 20px; }
+  .hero h1 { font-size: clamp(3.4rem, 18.4vw, 10rem); }
+  /* In the flow here, so the objects can never climb over the headline. */
+  .cluster { position: relative; inset: auto; flex: 1; min-height: 200px; margin-top: 10px; }
+  .heroTicket { left: 25%; top: 0; width: 48%; height: 97%; }
+  .heroBook { left: 0; top: 2%; width: 40%; height: 54%; }
+  .heroDisc { left: 48%; top: 50%; width: 52%; height: 46%; }
+}
+
+@media (max-width: 767px) {
+  .category { grid-template-columns: minmax(0, 1fr); align-content: start; row-gap: 8px; padding-block: 88px 56px; }
+  .slotBox { order: -1; height: 54svh; }
+  /* Without the picker under it, keep the object clear of the big title. */
+  .slotBox:not(:has(.picker)) { padding-bottom: 60px; }
+  .category h2 { font-size: clamp(4rem, 25vw, 10rem); margin-top: -.34em; }
+  .trio { height: 56svh; gap: 16px 8px; grid-template: 58fr 42fr / 46fr 54fr; }
+  .trio > :first-child { grid-row: 1 / 3; }
+  .solid, .line { min-height: 52px; padding-inline: 18px; font-size: 1rem; }
+  .sell { padding-bottom: 104px; gap: 28px; }
+  .row { --tall: 330px; }
+  .item[data-shape=ticket] { width: 172px; }
+  .item[data-shape=book] { width: 176px; }
+  .item[data-shape=disc] { width: 276px; }
+  .item[data-shape=card] { width: 184px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page *, .page *::before { transition: none !important; }
+}

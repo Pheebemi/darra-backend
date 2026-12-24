@@ -69,7 +69,11 @@ function ProductsContent() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState(searchParams.get("search") || "");
-  const [category, setCategory] = useState("all");
+  // ?type=event opens the page on that category, so other pages can link to it.
+  const [category, setCategory] = useState(() => {
+    const type = searchParams.get("type");
+    return CATEGORIES.some((c) => c.id === type) ? type! : "all";
+  });
   const [sort, setSort] = useState("newest");
 
   const [loadingMore, setLoadingMore] = useState(false);
